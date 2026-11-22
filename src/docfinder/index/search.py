@@ -20,6 +20,8 @@ class SearchResult:
     score: float
     text: str
     metadata: dict
+    kind: str = "chunk"
+    note_id: int | None = None
 
 
 class Searcher:
@@ -41,6 +43,9 @@ class Searcher:
         *,
         top_k: int = 10,
         folders: list[str] | None = None,
+        collection_ids: list[int] | None = None,
+        favorite: bool | None = None,
+        include_notes: bool = False,
     ) -> List[SearchResult]:
         # When reranking, fetch more candidates for the cross-encoder to evaluate
         fetch_k = max(top_k * 3, 30) if self.reranker is not None else top_k
@@ -65,51 +70,65 @@ class Searcher:
                 top_k=fetch_k,
                 folders=folders,
                 query_text=embed_input,
+                collection_ids=collection_ids,
+                favorite=favorite,
             )
         except TypeError:
+            # shortcut: <legacy stores without the v3 filters>, <upgrade stores with the new search>
             rows = self.store.search(embedding, top_k=fetch_k, folders=folders)
 
-        if self.reranker is not None and rows:
-            # Build dicts for the reranker
-            candidates = []
-            for row in rows:
-                candidates.append(
-                    {
-                        "path": row["path"],
-                        "title": row["title"],
-                        "chunk_index": row["chunk_index"],
-                        "score": float(row["score"]),
-                        "text": row["text"],
-                        "metadata": row.get("metadata"),
-                    }
-                )
-            reranked = self.reranker.rerank(query, candidates, top_k=top_k)
-            results: List[SearchResult] = []
-            for r in reranked:
-                metadata = json.loads(r["metadata"]) if r.get("metadata") else {}
-                results.append(
-                    SearchResult(
-                        path=Path(r["path"]),
-                        title=r["title"],
-                        chunk_index=r["chunk_index"],
-                        score=float(r["score"]),
-                        text=r["text"],
-                        metadata=metadata,
-                    )
-                )
-            return results
-
-        results = []
+        candidates: list[dict] = []
         for row in rows:
-            metadata = json.loads(row["metadata"]) if row.get("metadata") else {}
+            candidates.append(
+                {
+                    "path": row["path"],
+                    "title": row["title"],
+                    "chunk_index": row["chunk_index"],
+                    "score": float(row["score"]),
+                    "text": row["text"],
+                    "metadata": row.get("metadata"),
+                }
+            )
+
+        if include_notes:
+            try:
+                for note in self.store.search_notes(embedding, top_k=fetch_k):
+                    candidates.append(
+                        {
+                            "path": note["path"],
+                            "title": note["title"],
+                            "chunk_index": -1,
+                            "score": float(note["score"]),
+                            "text": note["text"],
+                            "metadata": json.dumps({"kind": "note", "note_id": note["note_id"]}),
+                        }
+                    )
+            except (TypeError, AttributeError):
+                # shortcut: <stores without note search>, <upgrade: any v3 store>
+                pass
+
+        if not candidates:
+            return []
+
+        if self.reranker is not None:
+            reranked = self.reranker.rerank(query, candidates, top_k=top_k)
+        else:
+            reranked = sorted(candidates, key=lambda c: float(c["score"]), reverse=True)[:top_k]
+
+        results: List[SearchResult] = []
+        for r in reranked:
+            metadata = json.loads(r["metadata"]) if r.get("metadata") else {}
+            is_note = metadata.get("kind") == "note"
             results.append(
                 SearchResult(
-                    path=Path(row["path"]),
-                    title=row["title"],
-                    chunk_index=row["chunk_index"],
-                    score=float(row["score"]),
-                    text=row["text"],
+                    path=Path(r["path"]),
+                    title=r["title"],
+                    chunk_index=r["chunk_index"],
+                    score=float(r["score"]),
+                    text=r["text"],
                     metadata=metadata,
+                    kind="note" if is_note else "chunk",
+                    note_id=metadata.get("note_id") if is_note else None,
                 )
             )
         return results

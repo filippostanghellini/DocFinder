@@ -601,6 +601,8 @@ class SQLiteVectorStore:
         top_k: int = 10,
         folders: Sequence[str] | None = None,
         query_text: str | None = None,
+        collection_ids: Sequence[int] | None = None,
+        favorite: bool | None = None,
     ) -> List[dict]:
         query = np.asarray(embedding, dtype="float32")
         sql = """
@@ -616,6 +618,7 @@ class SQLiteVectorStore:
             JOIN documents d ON d.id = c.document_id
             """
         params: list[str] = []
+        conditions: list[str] = []
 
         if folders is not None:
             normalized = sorted(
@@ -634,7 +637,25 @@ class SQLiteVectorStore:
                     "(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)"
                 )
                 params.extend([folder, f"{folder}/%"])
-            sql += " WHERE " + " OR ".join(clauses)
+            conditions.append("(" + " OR ".join(clauses) + ")")
+
+        if collection_ids is not None:
+            ids = [int(cid) for cid in collection_ids]
+            if not ids:
+                return []
+            placeholders = ",".join("?" for _ in ids)
+            conditions.append(
+                "d.id IN (SELECT document_id FROM document_collections"
+                f" WHERE collection_id IN ({placeholders}))"
+            )
+            params.extend(ids)
+
+        if favorite is not None:
+            conditions.append("d.favorite = ?")
+            params.append(int(favorite))
+
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
 
         rows = self._conn.execute(sql, params).fetchall()
 
