@@ -189,13 +189,9 @@ class SQLiteVectorStore:
                 """
             )
             # Legacy 2.4.0 databases predate the favorite column: add it in place.
-            doc_cols = {
-                row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()
-            }
+            doc_cols = {row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
             if "favorite" not in doc_cols:
-                conn.execute(
-                    "ALTER TABLE documents ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0"
-                )
+                conn.execute("ALTER TABLE documents ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
             conn.execute(
                 """
                 CREATE TRIGGER IF NOT EXISTS documents_updated
@@ -349,7 +345,7 @@ class SQLiteVectorStore:
             return -1, "skipped"
 
         if existing:
-            # shortcut: <notes/collections keyed by document_id survive reindex>, <upgrade: none, the id is the key>
+            # shortcut: <notes/collections are keyed by document_id>, <the id never changes>
             conn.execute(
                 "UPDATE documents SET path = ?, title = ?, sha256 = ?, mtime = ?, size = ? "
                 "WHERE id = ?",
@@ -405,6 +401,88 @@ class SQLiteVectorStore:
             " VALUES (?, ?, ?, ?, ?)"
         )
         self._conn.executemany(sql, data)
+
+    # ── Collections, favorites, saved searches ───────────────────────────
+
+    def add_collection(self, name: str) -> int:
+        """Create a collection; raises ValueError on a duplicate name."""
+        try:
+            return self._conn.execute("INSERT INTO collections(name) VALUES (?)", (name,)).lastrowid
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"Collection already exists: {name}") from exc
+
+    def list_collections(self) -> List[dict]:
+        """List collections with their document counts, newest last."""
+        rows = self._conn.execute(
+            """
+            SELECT c.id, c.name, c.created_at, COUNT(dc.document_id) AS document_count
+            FROM collections c
+            LEFT JOIN document_collections dc ON dc.collection_id = c.id
+            GROUP BY c.id
+            ORDER BY c.name COLLATE NOCASE
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def rename_collection(self, collection_id: int, new_name: str) -> bool:
+        cur = self._conn.execute(
+            "UPDATE collections SET name = ? WHERE id = ?", (new_name, collection_id)
+        )
+        return cur.rowcount > 0
+
+    def delete_collection(self, collection_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        return cur.rowcount > 0
+
+    def set_document_collections(self, doc_id: int, collection_ids: Sequence[int]) -> None:
+        """Replace the collection memberships of a document."""
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM document_collections WHERE document_id = ?", (doc_id,))
+            conn.executemany(
+                "INSERT OR IGNORE INTO document_collections(document_id, collection_id)"
+                " VALUES (?, ?)",
+                [(doc_id, cid) for cid in collection_ids],
+            )
+
+    def get_document_collections(self, doc_id: int) -> List[dict]:
+        rows = self._conn.execute(
+            """
+            SELECT c.id, c.name
+            FROM document_collections dc
+            JOIN collections c ON c.id = dc.collection_id
+            WHERE dc.document_id = ?
+            ORDER BY c.name COLLATE NOCASE
+            """,
+            (doc_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_favorite(self, doc_id: int, favorite: bool) -> None:
+        self._conn.execute(
+            "UPDATE documents SET favorite = ? WHERE id = ?", (int(favorite), doc_id)
+        )
+
+    def save_search(self, name: str, query: str, *, folders: Sequence[str] | None = None) -> int:
+        return self._conn.execute(
+            "INSERT INTO saved_searches(name, query, folders) VALUES (?, ?, ?)",
+            (name, query, json.dumps(list(folders)) if folders else None),
+        ).lastrowid
+
+    def list_searches(self) -> List[dict]:
+        rows = self._conn.execute(
+            "SELECT id, name, query, folders, created_at FROM saved_searches"
+            " ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+        searches = []
+        for r in rows:
+            item = dict(r)
+            item["folders"] = json.loads(item["folders"]) if item["folders"] else []
+            searches.append(item)
+        return searches
+
+    def delete_search(self, search_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
+        return cur.rowcount > 0
 
     def upsert_document(
         self,

@@ -1118,3 +1118,112 @@ class TestSchemaV3:
             assert (forced_id, forced_status) == (first_id, "updated")
         finally:
             store.close()
+
+
+def _make_doc(path: str, sha: str) -> DocumentMetadata:
+    return DocumentMetadata(path=Path(path), title=path, sha256=sha, mtime=1.0, size=10)
+
+
+class TestOrganization:
+    """Collections, favorites, saved searches."""
+
+    def _two_docs(self, store):
+        id_a, _ = store.init_document(_make_doc("/tmp/a.pdf", "sa"))
+        id_b, _ = store.init_document(_make_doc("/tmp/b.pdf", "sb"))
+        return id_a, id_b
+
+    def test_collection_create_list_count(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, b = self._two_docs(store)
+            cid = store.add_collection("Contratti")
+            store.set_document_collections(a, [cid])
+            store.set_document_collections(b, [cid])
+
+            cols = store.list_collections()
+            assert len(cols) == 1
+            assert cols[0]["name"] == "Contratti"
+            assert cols[0]["document_count"] == 2
+        finally:
+            store.close()
+
+    def test_collection_duplicate_name_raises(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            store.add_collection("Contratti")
+            with pytest.raises(ValueError):
+                store.add_collection("Contratti")
+        finally:
+            store.close()
+
+    def test_collection_rename(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            cid = store.add_collection("Vecchio")
+            store.rename_collection(cid, "Nuovo")
+            assert [c["name"] for c in store.list_collections()] == ["Nuovo"]
+        finally:
+            store.close()
+
+    def test_set_document_collections_replaces(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, _ = self._two_docs(store)
+            c1 = store.add_collection("Uno")
+            c2 = store.add_collection("Due")
+            store.set_document_collections(a, [c1])
+            store.set_document_collections(a, [c2])
+            got = store.get_document_collections(a)
+            assert [c["id"] for c in got] == [c2]
+
+            store.set_document_collections(a, [c1, c2])
+            assert len(store.get_document_collections(a)) == 2
+        finally:
+            store.close()
+
+    def test_delete_collection_keeps_documents(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, _ = self._two_docs(store)
+            cid = store.add_collection("Contratti")
+            store.set_document_collections(a, [cid])
+            store.delete_collection(cid)
+
+            assert store.list_collections() == []
+            remaining = store.connection.execute("SELECT COUNT(*) AS n FROM documents").fetchone()
+            assert remaining["n"] == 2
+        finally:
+            store.close()
+
+    def test_favorite_roundtrip(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, _ = self._two_docs(store)
+            store.set_favorite(a, True)
+            val = store.connection.execute(
+                "SELECT favorite FROM documents WHERE id = ?", (a,)
+            ).fetchone()["favorite"]
+            assert val == 1
+            store.set_favorite(a, False)
+            val = store.connection.execute(
+                "SELECT favorite FROM documents WHERE id = ?", (a,)
+            ).fetchone()["favorite"]
+            assert val == 0
+        finally:
+            store.close()
+
+    def test_saved_search_crud(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            sid = store.save_search("Rinnovi", "clausola di rinnovo", folders=["/tmp/docs"])
+            searches = store.list_searches()
+            assert len(searches) == 1
+            assert searches[0]["name"] == "Rinnovi"
+            assert searches[0]["query"] == "clausola di rinnovo"
+            assert searches[0]["folders"] == ["/tmp/docs"]
+
+            assert store.delete_search(sid) is True
+            assert store.list_searches() == []
+            assert store.delete_search(sid) is False
+        finally:
+            store.close()

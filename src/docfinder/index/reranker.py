@@ -44,7 +44,7 @@ class Reranker:
     does not penalize them.
     """
 
-    # shortcut: <English-only reranker underperforms on Italian docs>, <keep ms-marco selectable via model_name>
+    # shortcut: <English-only reranker underperforms on Italian>, <override via model_name>
     DEFAULT_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 
     def __init__(self, model_name: str | None = None) -> None:
