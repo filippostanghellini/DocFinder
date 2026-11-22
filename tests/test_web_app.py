@@ -812,7 +812,10 @@ class TestPreview:
         py_path.write_text("\n".join(lines), encoding="utf-8")
 
         db_path, doc_id = self._seed(
-            tmp_path, str(py_path), "line 11", {"title": "script.py", "line_start": 11, "line_end": 11}
+            tmp_path,
+            str(py_path),
+            "line 11",
+            {"title": "script.py", "line_start": 11, "line_end": 11},
         )
 
         resp = client.get(f"/preview/{doc_id}/0", params={"db": str(db_path)})
@@ -823,9 +826,7 @@ class TestPreview:
         assert "line 11" in data["text"]
 
     def test_preview_unknown_document_404(self, tmp_path):
-        db_path, _ = self._seed(
-            tmp_path, "/tmp/x.txt", "x", {"title": "x"}
-        )
+        db_path, _ = self._seed(tmp_path, "/tmp/x.txt", "x", {"title": "x"})
         resp = client.get("/preview/999/0", params={"db": str(db_path)})
         assert resp.status_code == 404
 

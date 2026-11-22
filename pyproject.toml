@@ -32,6 +32,7 @@ dependencies = [
     "beautifulsoup4>=4.12.0",  # HTML and EPUB (.html, .epub)
     "olefile>=0.46",  # Legacy binary Office formats (.doc, .ppt)
     "psutil>=5.9.0",  # For accurate memory detection on all platforms
+    "watchdog>=4.0",  # Watched-folder sync (FSEvents/inotify/ReadDirectoryChangesW)
 ]
 
 [project.optional-dependencies]

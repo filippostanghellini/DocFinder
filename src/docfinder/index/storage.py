@@ -533,6 +533,19 @@ class SQLiteVectorStore:
         cur = self._conn.execute("DELETE FROM document_notes WHERE id = ?", (note_id,))
         return cur.rowcount > 0
 
+    def list_document_states(self) -> dict[str, dict]:
+        """Map normalized document path → {id, mtime, size, privacy}."""
+        rows = self._conn.execute("SELECT id, path, mtime, size, privacy FROM documents").fetchall()
+        return {
+            self._normalize_path(r["path"]): {
+                "id": int(r["id"]),
+                "mtime": float(r["mtime"]),
+                "size": int(r["size"]),
+                "privacy": bool(r["privacy"]),
+            }
+            for r in rows
+        }
+
     def search_notes(self, embedding: np.ndarray, *, top_k: int = 5) -> List[dict]:
         """Cosine search over note embeddings, joined to their documents."""
         query = np.asarray(embedding, dtype="float32")

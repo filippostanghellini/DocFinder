@@ -1,0 +1,196 @@
+"""Tests for the folder watcher, reconcile and the single-file job queue."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import numpy as np
+
+from docfinder.index.storage import SQLiteVectorStore
+from docfinder.models import DocumentMetadata
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class FakeEmbedder:
+    """Deterministic embedder for indexing jobs."""
+
+    def __init__(self, dimension: int = 4) -> None:
+        self.dimension = dimension
+
+    def embed(self, texts, *, batch_size=None) -> np.ndarray:
+        count = len(texts) if hasattr(texts, "__len__") else 1
+        return np.zeros((count, self.dimension), dtype="float32")
+
+
+def _pairs(events):
+    return [(e.kind, e.path if isinstance(e.path, str) else str(e.path)) for e in events]
+
+
+class TestFolderWatcher:
+    def test_watcher_emits_created_changed_deleted(self, tmp_path):
+        from docfinder.index.watcher import FolderWatcher
+
+        events: list[tuple[str, str]] = []
+        watcher = FolderWatcher(lambda ev: events.append((ev.kind, ev.path)), debounce=0.05)
+        watcher.start([str(tmp_path)])
+        try:
+            target = tmp_path / "doc.txt"
+            _write(target, "hello")
+            assert ("created", str(target)) in _pairs(watcher.flush())
+
+            _write(target, "hello world")
+            assert ("changed", str(target)) in _pairs(watcher.flush())
+
+            target.unlink()
+            deadline = time.monotonic() + 2.0
+            kinds = []
+            while time.monotonic() < deadline:
+                kinds = [kind for kind, _ in events]
+                if "deleted" in kinds:
+                    break
+                time.sleep(0.05)
+            assert "deleted" in kinds
+            assert ("deleted", str(target)) in events
+        finally:
+            watcher.stop()
+
+    def test_watcher_ignores_unsupported_extensions(self, tmp_path):
+        from docfinder.index.watcher import FolderWatcher
+
+        events: list[tuple[str, str]] = []
+        watcher = FolderWatcher(lambda ev: events.append((ev.kind, ev.path)), debounce=0.05)
+        watcher.start([str(tmp_path)])
+        try:
+            _write(tmp_path / ".DS_Store", "junk")
+            _write(tmp_path / "partial.tmp", "junk")
+            time.sleep(0.4)
+            assert watcher.flush(timeout=0.4) == []
+            assert events == []
+        finally:
+            watcher.stop()
+
+
+class TestReconcile:
+    def _store(self, tmp_path):
+        return SQLiteVectorStore(tmp_path / "sync.db", dimension=4)
+
+    def test_list_document_states(self, tmp_path):
+        store = self._store(tmp_path)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/x.pdf"), title="x", sha256="s", mtime=5.0, size=7
+            )
+            store.init_document(doc)
+            states = store.list_document_states()
+            key = "/tmp/x.pdf"
+            assert key in states
+            assert states[key]["mtime"] == 5.0
+            assert states[key]["size"] == 7
+        finally:
+            store.close()
+
+    def test_reconcile_detects_change_and_missing(self, tmp_path):
+        from docfinder.index.watcher import reconcile
+
+        folder = tmp_path / "docs"
+        existing = folder / "changed.txt"
+        _write(existing, "v2")
+
+        store = self._store(tmp_path)
+        try:
+            stale = DocumentMetadata(
+                path=existing, title="changed", sha256="old", mtime=1.0, size=1
+            )
+            store.init_document(stale)
+            gone = DocumentMetadata(
+                path=folder / "gone.txt", title="gone", sha256="g", mtime=1.0, size=1
+            )
+            store.init_document(gone)
+
+            events: list[tuple[str, str]] = []
+
+            def on_event(ev):
+                events.append((ev.kind, str(Path(ev.path))))
+
+            count = reconcile([str(folder)], store, on_event=on_event)
+        finally:
+            store.close()
+        assert count == 2
+        assert ("changed", str(existing)) in events
+        assert ("deleted", str(folder / "gone.txt")) in events
+
+
+class TestRunIndexEvent:
+    def test_run_index_event_indexes_new_file_then_preserves_id(self, tmp_path):
+        from docfinder.index.jobs import run_index_event
+        from docfinder.index.watcher import WatchEvent
+
+        target = tmp_path / "note.txt"
+        _write(target, "prima versione del documento")
+
+        store = SQLiteVectorStore(tmp_path / "jobs.db", dimension=4)
+        try:
+            embedder = FakeEmbedder()
+            status = run_index_event(
+                WatchEvent(path=str(target), kind="created"),
+                store=store,
+                embedder=embedder,
+            )
+            assert status == "indexed"
+            rows = store.connection.execute("SELECT id, path FROM documents").fetchall()
+            assert len(rows) == 1
+            doc_id = rows[0]["id"]
+            chunks = store.connection.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()
+            assert chunks["n"] >= 1
+
+            _write(target, "seconda versione molto piu lunga del documento")
+            event = WatchEvent(path=str(target), kind="changed")
+            status = run_index_event(event, store=store, embedder=embedder)
+            assert status == "indexed"
+            rows = store.connection.execute("SELECT id FROM documents").fetchall()
+            assert len(rows) == 1
+            assert rows[0]["id"] == doc_id
+        finally:
+            store.close()
+
+    def test_run_index_event_delete(self, tmp_path):
+        from docfinder.index.jobs import run_index_event
+        from docfinder.index.watcher import WatchEvent
+
+        store = SQLiteVectorStore(tmp_path / "jobs.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=tmp_path / "gone.txt", title="g", sha256="s", mtime=1.0, size=1
+            )
+            store.init_document(doc)
+            status = run_index_event(
+                WatchEvent(path=str(tmp_path / "gone.txt"), kind="deleted"),
+                store=store,
+                embedder=FakeEmbedder(),
+            )
+            assert status == "deleted"
+            assert (
+                store.connection.execute("SELECT COUNT(*) AS n FROM documents").fetchone()["n"] == 0
+            )
+        finally:
+            store.close()
+
+
+class TestIndexJobQueue:
+    def test_queue_serializes_jobs_in_order(self):
+        from docfinder.index.jobs import IndexJobQueue
+        from docfinder.index.watcher import WatchEvent
+
+        order: list[str] = []
+        queue = IndexJobQueue(lambda ev: order.append(ev.path))
+        queue.start()
+        for name in ("a", "b", "c"):
+            queue.submit(WatchEvent(path=name, kind="created"))
+        queue.stop(join=True)
+        assert order == ["a", "b", "c"]
+        assert queue.pending == 0
