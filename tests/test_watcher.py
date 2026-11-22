@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -194,3 +195,130 @@ class TestIndexJobQueue:
         queue.stop(join=True)
         assert order == ["a", "b", "c"]
         assert queue.pending == 0
+
+
+class TestMoveEvents:
+    def test_watcher_move_emits_moved(self, tmp_path):
+        from docfinder.index.watcher import FolderWatcher
+
+        events = []
+        watcher = FolderWatcher(lambda ev: events.append(ev), debounce=0.05)
+        watcher.start([str(tmp_path)])
+        try:
+            src = tmp_path / "old.txt"
+            _write(src, "contenuto")
+            watcher.flush()
+            dst = tmp_path / "new.txt"
+            src.rename(dst)
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and not any(e.kind == "moved" for e in events):
+                watcher.flush(timeout=0.3)
+            moved = [e for e in events if e.kind == "moved"]
+            assert moved, events
+            assert moved[-1].path == str(dst)
+            assert moved[-1].old_path == str(src)
+        finally:
+            watcher.stop()
+
+    def test_move_preserves_document_id_and_notes(self, tmp_path):
+        from docfinder.index.jobs import run_index_event
+        from docfinder.index.watcher import WatchEvent
+
+        src = tmp_path / "old.txt"
+        _write(src, "prima versione")
+        store = SQLiteVectorStore(tmp_path / "mv.db", dimension=4)
+        try:
+            run_index_event(
+                WatchEvent(path=str(src), kind="created"),
+                store=store,
+                embedder=FakeEmbedder(),
+            )
+            doc_id = store.connection.execute("SELECT id FROM documents").fetchone()["id"]
+            store.add_note(doc_id, "nota importante")
+
+            dst = tmp_path / "new.txt"
+            src.rename(dst)
+            status = run_index_event(
+                WatchEvent(path=str(dst), kind="moved", old_path=str(src)),
+                store=store,
+                embedder=FakeEmbedder(),
+            )
+            assert status == "indexed"
+            row = store.connection.execute("SELECT id, path FROM documents").fetchone()
+            assert row["id"] == doc_id
+            assert row["path"] == str(dst)
+            notes = store.connection.execute("SELECT COUNT(*) AS n FROM document_notes").fetchone()
+            assert notes["n"] == 1
+        finally:
+            store.close()
+
+    def test_delete_event_for_existing_file_reindexes_instead(self, tmp_path):
+        from docfinder.index.jobs import run_index_event
+        from docfinder.index.watcher import WatchEvent
+
+        path = tmp_path / "keep.txt"
+        _write(path, "contenuto")
+        store = SQLiteVectorStore(tmp_path / "k.db", dimension=4)
+        try:
+            run_index_event(
+                WatchEvent(path=str(path), kind="created"),
+                store=store,
+                embedder=FakeEmbedder(),
+            )
+            status = run_index_event(
+                WatchEvent(path=str(path), kind="deleted"),
+                store=store,
+                embedder=FakeEmbedder(),
+            )
+            assert status in ("indexed", "skipped")
+            assert (
+                store.connection.execute("SELECT COUNT(*) AS n FROM documents").fetchone()["n"] == 1
+            )
+        finally:
+            store.close()
+
+
+class TestModalityFiltering:
+    def test_run_index_event_drops_chunks_of_inactive_modalities(self, tmp_path, monkeypatch):
+        from docfinder.index import jobs
+        from docfinder.index.watcher import WatchEvent
+
+        path = tmp_path / "scan.pdf"
+        path.write_bytes(b"%PDF-1.4")
+
+        parsed = {
+            "status": "ok",
+            "path": str(path),
+            "sha256": "s",
+            "mtime": 1.0,
+            "size": 8,
+            "title": "scan",
+            "chunks": [
+                {"index": 0, "text": "testo", "metadata": {"title": "scan"}},
+                {
+                    "index": 1,
+                    "text": "immagine",
+                    "metadata": {"title": "scan", "modality": "pdf_page_image"},
+                },
+            ],
+        }
+        monkeypatch.setattr(jobs, "_parse_document", lambda args: parsed)
+
+        store = SQLiteVectorStore(tmp_path / "mod.db", dimension=4)
+        try:
+            status = jobs.run_index_event(
+                WatchEvent(path=str(path), kind="created"),
+                store=store,
+                embedder=FakeEmbedder(),
+                modalities=["text"],
+            )
+            assert status == "indexed"
+            modalities = [
+                json.loads(r["metadata"]).get("modality", "text")
+                for r in store.connection.execute("SELECT metadata FROM chunks").fetchall()
+            ]
+            assert modalities == ["text"]
+            n = store.connection.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()["n"]
+            assert n == 1
+        finally:
+            store.close()

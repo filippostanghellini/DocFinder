@@ -92,7 +92,13 @@ class Searcher:
 
         if include_notes:
             try:
-                for note in self.store.search_notes(embedding, top_k=fetch_k):
+                for note in self.store.search_notes(
+                    embedding,
+                    top_k=fetch_k,
+                    folders=folders,
+                    collection_ids=collection_ids,
+                    favorite=favorite,
+                ):
                     candidates.append(
                         {
                             "path": note["path"],

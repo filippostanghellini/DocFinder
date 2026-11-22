@@ -1485,11 +1485,13 @@ def build_chunks(
         )
         idx += 1
 
-    # For PDFs with scanned/image-only pages when the Vision module is enabled
-    if suffix == ".pdf" and "image" in active_mods:
+    # For PDFs with scanned/image-only pages: OCR them even without the Vision
+    # module (text chunks), or keep the visual chunk when Vision is enabled.
+    if suffix == ".pdf" and ("image" in active_mods or ocr):
         for scanned_page in _find_scanned_pdf_pages(path, text_page_nums):
             ocr_text = _ocr.recognize_page(path, scanned_page) if ocr else ""
             if len(ocr_text.strip()) >= 20:
+                modality = "pdf_page_image" if "image" in active_mods else "text"
                 yield ChunkRecord(
                     document_path=path,
                     index=idx,
@@ -1497,11 +1499,14 @@ def build_chunks(
                     metadata={
                         "title": title,
                         "page": scanned_page,
-                        "modality": "pdf_page_image",
+                        "modality": modality,
                         "ocr": True,
                     },
                 )
                 idx += 1
+                continue
+            if "image" not in active_mods:
+                # Without Vision there is no visual embedding to store.
                 continue
             yield ChunkRecord(
                 document_path=path,

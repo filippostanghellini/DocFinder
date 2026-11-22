@@ -125,3 +125,20 @@ class TestReprocessScanned:
             assert meta.get("modality") != "pdf_page_image"
         finally:
             store.close()
+
+
+class TestOcrWithoutVisionModality:
+    def test_scanned_page_ocr_as_text_chunks_when_image_modality_off(self, tmp_path, monkeypatch):
+        from docfinder.ingestion import ocr
+        from docfinder.ingestion.pdf_loader import build_chunks
+
+        pdf_path = _scanned_pdf(tmp_path)
+        monkeypatch.setattr(
+            ocr, "recognize_page", lambda path, page, dpi=150: "FATTURA N. 42 rinnovo"
+        )
+
+        chunks = list(build_chunks(pdf_path, modalities=["text"]))
+        scanned = [c for c in chunks if c.metadata.get("ocr")]
+        assert scanned, "expected an OCR text chunk even without the image modality"
+        assert scanned[0].metadata["modality"] == "text"
+        assert "FATTURA" in scanned[0].text

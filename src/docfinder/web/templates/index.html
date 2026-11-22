@@ -3807,7 +3807,7 @@
            (src.line_start != null ? `righe ${src.line_start}+` :
             (src.start_sec != null ? `⏱ ${Math.floor(src.start_sec / 60)}:${String(Math.floor(src.start_sec % 60)).padStart(2, '0')}` : '')));
         return `<button class="ask-source" type="button" data-src-index="${src.index}">
-          <div class="src-top">${src.kind === 'note' ? '<span class="src-note">NOTA</span>' : ''}<span>${(src.score ?? 0).toFixed ? '' : ''}</span></div>
+          <div class="src-top">${src.kind === 'note' ? '<span class="src-note">NOTA</span>' : ''}</div>
           <div class="src-name">${escHtml(src.title || src.path)}</div>
           <div class="src-meta">${escHtml(loc)}</div>
           <div class="src-snip">${escHtml((src.snippet || '').slice(0, 160))}</div>
@@ -3821,7 +3821,7 @@
           el.addEventListener('click', () => {
             const idx = parseInt(el.dataset.srcIndex, 10);
             const src = (window._lastAskSources || []).find(s => s.index === idx);
-            if (src) openPreview(src.document_id, src.note_id != null ? -1 : 0, src);
+            if (src) openPreview(src.document_id, src.chunk_index ?? 0, src);
           });
         });
       }
@@ -3836,7 +3836,7 @@
           el.addEventListener('click', () => {
             const n = parseInt(el.dataset.cite, 10);
             const src = (window._lastAskSources || []).find(s => s.index === n);
-            if (src) openPreview(src.document_id, src.note_id != null ? -1 : 0, src);
+            if (src) openPreview(src.document_id, src.chunk_index ?? 0, src);
           });
         });
       }
@@ -3898,13 +3898,13 @@
                 answerEl = document.getElementById(wrapId + '-text');
               }
               answerText += ev.text;
-              answerEl.innerHTML = citeChips(answerText);
+              answerEl.innerHTML = citeChips(escHtml(answerText));
               askLog.scrollTop = askLog.scrollHeight;
             } else if (ev.type === 'done') {
               done = true;
               if (answerEl) {
                 answerText = ev.answer;
-                answerEl.innerHTML = citeChips(answerText);
+                answerEl.innerHTML = citeChips(escHtml(answerText));
                 wireCites(answerEl);
               } else {
                 statusEl.innerHTML = `<div class="ask-answer">
@@ -4077,9 +4077,18 @@
       async function openPreview(docId, chunkIndex, src) {
         drawerDocId = docId;
         drawerTitle.textContent = (src && (src.title || src.path)) || 'Anteprima';
-        drawerBody.innerHTML = '<div class="ask-status">…carico anteprima</div>';
         drawer.classList.add('open');
         drawer.setAttribute('aria-hidden', 'false');
+        if (src && src.kind === 'note') {
+          drawerPath = src.path;
+          drawerBody.innerHTML = `<div class="postit">
+              <div class="postit-head"><span class="postit-label">NOTA</span><span class="postit-source">Tu</span></div>
+              <div class="postit-text">${escHtml(src.snippet || '')}</div>
+            </div>` + previewNotesHtml(docId);
+          loadPreviewNotes(docId);
+          return;
+        }
+        drawerBody.innerHTML = '<div class="ask-status">…carico anteprima</div>';
         try {
           const res = await fetch(`${apiBase}/preview/${docId}/${chunkIndex}`);
           const data = await res.json();

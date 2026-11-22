@@ -27,11 +27,19 @@ def run_index_event(
     chunk_chars: int = 1200,
     overlap: int = 200,
     force: bool = False,
+    modalities: list[str] | None = None,
 ) -> str:
     """Index (or remove) one file. Returns indexed | deleted | missing | empty."""
     path = Path(event.path)
+    if event.kind == "moved" and event.old_path:
+        store.move_document(event.old_path, event.path)
+        force = True
     if event.kind == "deleted":
-        return "deleted" if store.delete_document_by_path(str(path)) else "missing"
+        if path.exists():
+            # Editors that save via unlink+rewrite must not lose notes.
+            event = WatchEvent(path=event.path, kind="changed")
+        else:
+            return "deleted" if store.delete_document_by_path(str(path)) else "missing"
     if not path.is_file():
         return "missing"
 
@@ -48,6 +56,20 @@ def run_index_event(
         )
         for c in parsed["chunks"]
     ]
+    if modalities is not None:
+        active = set(modalities) | {"text"}
+
+        def _allowed(metadata: dict) -> bool:
+            modality = (metadata or {}).get("modality", "text")
+            if modality in {"image", "pdf_page_image"}:
+                return "image" in active
+            if modality in {"audio", "video"}:
+                return "audio" in active
+            return True
+
+        chunks = [c for c in chunks if _allowed(c.metadata)]
+        if not chunks:
+            return "empty"
     inputs = _prepare_batch_inputs(path, chunks)
     embeddings = embedder.embed(inputs)
     embeddings = np.asarray(embeddings, dtype="float32")

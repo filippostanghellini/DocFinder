@@ -374,3 +374,34 @@ class TestSearchFiltersAndNotes:
             assert all(r.kind == "chunk" for r in without_notes)
         finally:
             store.close()
+
+
+class TestNoteScope:
+    def test_search_notes_respects_favorite_scope(self, tmp_path):
+        from docfinder.index.storage import SQLiteVectorStore
+
+        store = SQLiteVectorStore(tmp_path / "n.db", dimension=4)
+        try:
+            from docfinder.models import ChunkRecord, DocumentMetadata
+
+            doc = DocumentMetadata(
+                path=Path("/tmp/private.pdf"), title="p", sha256="s", mtime=1.0, size=1
+            )
+            docs = [ChunkRecord(document_path=doc.path, index=0, text="x", metadata={"title": "p"})]
+            doc_id, _ = store.init_document(doc, privacy=True)
+            store.insert_chunks(doc_id, docs, np.zeros((1, 4), dtype="float32"))
+            import sqlite3 as _sq
+
+            store.add_note(
+                doc_id,
+                "nota riservata",
+                embedding=_sq.Binary(np.asarray([1, 0, 0, 0], dtype="float32").tobytes()),
+            )
+
+            hits = store.search_notes(np.asarray([1, 0, 0, 0], dtype="float32"), favorite=True)
+            assert hits == []
+
+            hits = store.search_notes(np.asarray([1, 0, 0, 0], dtype="float32"), collection_ids=[])
+            assert hits == []
+        finally:
+            store.close()

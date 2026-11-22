@@ -297,13 +297,14 @@ class SQLiteVectorStore:
         # trustworthy for the current model.
         logger.warning(
             "Index was built with '%s' but the current model is '%s' - "
-            "clearing the index so everything is re-embedded",
+            "clearing the derived vectors so everything is re-embedded",
             stored or "an unknown model",
             model_name,
         )
         with self.transaction() as conn:
+            # Keep documents, notes, collections and favorites: only vectors
+            # are derived data. Documents are re-chunked on the next index run.
             conn.execute("DELETE FROM chunks")
-            conn.execute("DELETE FROM documents")
             conn.execute(
                 """
                 INSERT INTO meta(key, value) VALUES ('embedding_model', ?)
@@ -348,14 +349,15 @@ class SQLiteVectorStore:
         if existing:
             # shortcut: <notes/collections are keyed by document_id>, <the id never changes>
             conn.execute(
-                "UPDATE documents SET path = ?, title = ?, sha256 = ?, mtime = ?, size = ? "
-                "WHERE id = ?",
+                "UPDATE documents SET path = ?, title = ?, sha256 = ?, mtime = ?, size = ?,"
+                " privacy = CASE WHEN ? THEN 1 ELSE privacy END WHERE id = ?",
                 (
                     str(document.path),
                     document.title,
                     document.sha256,
                     document.mtime,
                     document.size,
+                    int(privacy),
                     existing["id"],
                 ),
             )
@@ -485,6 +487,15 @@ class SQLiteVectorStore:
         cur = self._conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
         return cur.rowcount > 0
 
+    def move_document(self, old_path: str, new_path: str) -> bool:
+        """Rename a document in place, preserving its id and attachments."""
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE documents SET path = ? WHERE REPLACE(path, '\\', '/') = ?",
+                (new_path, self._normalize_path(old_path)),
+            )
+        return cur.rowcount > 0
+
     # ── Document notes (post-its) ────────────────────────────────────────
 
     def add_note(
@@ -546,11 +557,18 @@ class SQLiteVectorStore:
             for r in rows
         }
 
-    def search_notes(self, embedding: np.ndarray, *, top_k: int = 5) -> List[dict]:
+    def search_notes(
+        self,
+        embedding: np.ndarray,
+        *,
+        top_k: int = 5,
+        folders: Sequence[str] | None = None,
+        collection_ids: Sequence[int] | None = None,
+        favorite: bool | None = None,
+    ) -> List[dict]:
         """Cosine search over note embeddings, joined to their documents."""
         query = np.asarray(embedding, dtype="float32")
-        rows = self._conn.execute(
-            """
+        sql = """
             SELECT n.id AS note_id, n.document_id, n.text,
                    d.path AS path, d.title AS title, d.privacy AS privacy,
                    n.embedding AS embedding
@@ -558,7 +576,15 @@ class SQLiteVectorStore:
             JOIN documents d ON d.id = n.document_id
             WHERE n.embedding IS NOT NULL
             """
-        ).fetchall()
+        conditions, params = self._scope_conditions(
+            folders=folders, collection_ids=collection_ids, favorite=favorite
+        )
+        if conditions is None:
+            return []
+        if conditions:
+            sql += " AND " + " AND ".join(conditions)
+
+        rows = self._conn.execute(sql, params).fetchall()
         if not rows:
             return []
 
@@ -608,6 +634,57 @@ class SQLiteVectorStore:
         ).fetchone()
         return bool(row and row["privacy"])
 
+    @classmethod
+    def _scope_conditions(
+        cls,
+        *,
+        folders: Sequence[str] | None,
+        collection_ids: Sequence[int] | None,
+        favorite: bool | None,
+    ) -> tuple[list[str] | None, list]:
+        """SQL predicates shared by chunk search and note search.
+
+        Returns ``(None, [])`` when a scope is explicitly empty (no rows can
+        match), so callers can return early instead of running a query.
+        """
+        conditions: list[str] = []
+        params: list = []
+
+        if folders is not None:
+            normalized = sorted(
+                {
+                    cls._normalize_folder(f.strip())
+                    for f in folders
+                    if f and f.strip() and cls._normalize_folder(f.strip())
+                }
+            )
+            if not normalized:
+                return None, []
+            clauses: list[str] = []
+            for folder in normalized:
+                clauses.append(
+                    "(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)"
+                )
+                params.extend([folder, f"{folder}/%"])
+            conditions.append("(" + " OR ".join(clauses) + ")")
+
+        if collection_ids is not None:
+            ids = [int(cid) for cid in collection_ids]
+            if not ids:
+                return None, []
+            placeholders = ",".join("?" for _ in ids)
+            conditions.append(
+                "d.id IN (SELECT document_id FROM document_collections"
+                f" WHERE collection_id IN ({placeholders}))"
+            )
+            params.extend(ids)
+
+        if favorite is not None:
+            conditions.append("d.favorite = ?")
+            params.append(int(favorite))
+
+        return conditions, params
+
     def search(
         self,
         embedding: np.ndarray,
@@ -632,42 +709,11 @@ class SQLiteVectorStore:
             JOIN documents d ON d.id = c.document_id
             """
         params: list[str] = []
-        conditions: list[str] = []
-
-        if folders is not None:
-            normalized = sorted(
-                {
-                    self._normalize_folder(f.strip())
-                    for f in folders
-                    if f and f.strip() and self._normalize_folder(f.strip())
-                }
-            )
-            if not normalized:
-                return []
-
-            clauses: list[str] = []
-            for folder in normalized:
-                clauses.append(
-                    "(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)"
-                )
-                params.extend([folder, f"{folder}/%"])
-            conditions.append("(" + " OR ".join(clauses) + ")")
-
-        if collection_ids is not None:
-            ids = [int(cid) for cid in collection_ids]
-            if not ids:
-                return []
-            placeholders = ",".join("?" for _ in ids)
-            conditions.append(
-                "d.id IN (SELECT document_id FROM document_collections"
-                f" WHERE collection_id IN ({placeholders}))"
-            )
-            params.extend(ids)
-
-        if favorite is not None:
-            conditions.append("d.favorite = ?")
-            params.append(int(favorite))
-
+        conditions, params = self._scope_conditions(
+            folders=folders, collection_ids=collection_ids, favorite=favorite
+        )
+        if conditions is None:
+            return []
         if conditions:
             sql += " WHERE " + " AND ".join(conditions)
 

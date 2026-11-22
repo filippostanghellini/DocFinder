@@ -22,10 +22,11 @@ _KIND_DELETED = "deleted"
 
 @dataclass(slots=True)
 class WatchEvent:
-    """One file change to process: created | changed | deleted."""
+    """One file change to process: created | changed | moved | deleted."""
 
     path: str
     kind: str
+    old_path: str | None = None
 
 
 def is_supported_file(path: str | Path) -> bool:
@@ -63,8 +64,8 @@ class _Handler(FileSystemEventHandler):
             return
         if not is_supported_file(event.dest_path):
             return
-        self._watcher._emit(WatchEvent(path=event.src_path, kind=_KIND_DELETED))
-        self._watcher._pend(event.dest_path, _KIND_CREATED)
+        # A move keeps the document id (and everything attached to it).
+        self._watcher._emit(WatchEvent(path=event.dest_path, kind="moved", old_path=event.src_path))
 
 
 class FolderWatcher:

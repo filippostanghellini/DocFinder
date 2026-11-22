@@ -275,13 +275,14 @@ class TestEnsureEmbeddingModel:
         assert temp_db.get_meta("embedding_model") == "model-a"
 
     def test_legacy_index_without_meta_is_wiped(self, temp_db):
-        """A pre-meta database with vectors has unknown provenance: wipe it."""
+        """A pre-meta database with vectors has unknown provenance: wipe vectors,
+        but keep documents so user notes/collections survive."""
         self._insert_doc(temp_db)
 
         assert temp_db.ensure_embedding_model("model-a") is True
 
         stats = temp_db.get_stats()
-        assert stats["document_count"] == 0
+        assert stats["document_count"] == 1
         assert stats["chunk_count"] == 0
         assert temp_db.get_meta("embedding_model") == "model-a"
 
@@ -308,7 +309,8 @@ class TestEnsureEmbeddingModel:
         assert temp_db.ensure_embedding_model("new-model") is True
 
         stats = temp_db.get_stats()
-        assert stats["document_count"] == 0
+        # Documents (and their user notes) are kept; only vectors are derived.
+        assert stats["document_count"] == 1
         assert stats["chunk_count"] == 0
         assert temp_db.get_meta("embedding_model") == "new-model"
 
@@ -1294,5 +1296,58 @@ class TestNotes:
                 "SELECT COUNT(*) AS n FROM document_notes"
             ).fetchone()["n"]
             assert remaining == 0
+        finally:
+            store.close()
+
+
+class TestPrivacyUpgradeOnUpdate:
+    def test_reindex_with_privacy_flag_upgrades_existing_document(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "p.db", dimension=4)
+        try:
+            doc = _make_doc("/tmp/p.pdf", "sha1")
+            store.init_document(doc, privacy=False)
+            changed = DocumentMetadata(
+                path=Path("/tmp/p.pdf"), title="p", sha256="sha2", mtime=2.0, size=11
+            )
+            store.init_document(changed, privacy=True)
+            row = store.connection.execute(
+                "SELECT privacy FROM documents WHERE path = ?", ("/tmp/p.pdf",)
+            ).fetchone()
+            assert row["privacy"] == 1
+        finally:
+            store.close()
+
+
+class TestModelChangePreservesUserData:
+    def test_embedding_model_change_keeps_notes_and_documents(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "m.db", dimension=4)
+        try:
+            doc = _make_doc("/tmp/m.pdf", "sm")
+            doc_id, _ = store.init_document(doc)
+            store.insert_chunks(
+                doc_id,
+                [
+                    ChunkRecord(
+                        document_path=doc.path,
+                        index=0,
+                        text="testo",
+                        metadata={"title": "m"},
+                    )
+                ],
+                np.zeros((1, 4), dtype="float32"),
+            )
+            store.set_meta("embedding_model", "old-model")
+            store.add_note(doc_id, "nota da salvare")
+
+            wiped = store.ensure_embedding_model("new-model")
+            assert wiped is True
+            assert store.connection.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()["n"] == 0
+            assert (
+                store.connection.execute("SELECT COUNT(*) AS n FROM documents").fetchone()["n"] == 1
+            )
+            assert (
+                store.connection.execute("SELECT COUNT(*) AS n FROM document_notes").fetchone()["n"]
+                == 1
+            )
         finally:
             store.close()

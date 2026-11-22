@@ -134,3 +134,13 @@ class TestShellV3:
         t = self.template
         assert "escHtml" in t
         assert 'id="preview-notes"' in t
+
+
+class TestSecurityAndCitations:
+    def test_ask_answer_is_escaped_before_innerhtml(self) -> None:
+        t = _load_template("index.html")
+        assert "citeChips(escHtml(answerText))" in t
+
+    def test_citations_use_the_real_chunk_index(self) -> None:
+        t = _load_template("index.html")
+        assert "src.chunk_index" in t

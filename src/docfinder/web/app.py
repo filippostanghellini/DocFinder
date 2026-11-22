@@ -183,7 +183,7 @@ async def lifespan(app: FastAPI):
     except Exception:  # pragma: no cover - defensive
         LOGGER.exception("failed to start folder sync")
     yield
-    _stop_sync()
+    await asyncio.to_thread(_stop_sync)
 
 
 app = FastAPI(title="DocFinder Web", version=DOCFINDER_VERSION, lifespan=lifespan)
@@ -193,6 +193,7 @@ app.include_router(frontend_router)
 # ── Watched-folder sync ────────────────────────────────────────────────────
 
 _EMBED_LOCK = threading.Lock()
+_sync_store_lock = threading.Lock()
 _sync_state: dict[str, Any] = {"watcher": None, "queue": None, "store": None}
 
 
@@ -206,8 +207,14 @@ def _sync_store() -> SQLiteVectorStore:
 
 def _sync_runner(event) -> None:
     # shortcut: <one embedder shared by jobs and queries>, <serialize before sharing more>
-    with _EMBED_LOCK:
-        run_index_event(event, store=_sync_store(), embedder=_get_embedder())
+    modalities = load_settings().get("embedding_modalities") or ["text"]
+    with _EMBED_LOCK, _sync_store_lock:
+        run_index_event(
+            event,
+            store=_sync_store(),
+            embedder=_get_embedder(),
+            modalities=modalities,
+        )
 
 
 def _start_sync() -> None:
@@ -231,7 +238,8 @@ def _stop_sync() -> None:
         sync_queue.stop(join=True)
     store = _sync_state.get("store")
     if store is not None:
-        store.close()
+        with _sync_store_lock:
+            store.close()
     _sync_state.update(watcher=None, queue=None, store=None)
 
 
@@ -292,7 +300,7 @@ async def sync_folders(payload: SyncFoldersPayload) -> dict:
 
 
 @app.post("/sync/reconcile")
-async def sync_reconcile() -> dict:
+def sync_reconcile() -> dict:
     """Manually catch up watched folders; returns queued event count."""
     folders = load_settings().get("watched_folders") or []
     if not folders:
@@ -514,7 +522,7 @@ async def notes_list(document_id: int, db: Path | None = None) -> dict:
 
 
 @app.post("/documents/{document_id}/notes")
-async def notes_create(document_id: int, payload: NotePayload) -> dict:
+def notes_create(document_id: int, payload: NotePayload) -> dict:
     text = payload.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty note text")
@@ -540,7 +548,7 @@ async def notes_create(document_id: int, payload: NotePayload) -> dict:
 
 
 @app.patch("/notes/{note_id}")
-async def notes_update(note_id: int, payload: NoteUpdatePayload) -> dict:
+def notes_update(note_id: int, payload: NoteUpdatePayload) -> dict:
     text = payload.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="Empty note text")
@@ -570,7 +578,7 @@ async def notes_delete(note_id: int, db: Path | None = None) -> dict:
 
 
 @app.post("/notes/generate")
-async def notes_generate(payload: GenerateNotePayload) -> dict:
+def notes_generate(payload: GenerateNotePayload) -> dict:
     """Draft a note with the local LLM. Never saves: the user reviews first."""
     if _rag_llm is None:
         raise HTTPException(
@@ -637,7 +645,7 @@ async def notes_generate(payload: GenerateNotePayload) -> dict:
         },
         {"role": "user", "content": f"Passage:\n{context}\n\nPrompt: {prompt}"},
     ]
-    draft = await asyncio.to_thread(_rag_llm.chat, messages, max_tokens=200, temperature=0.2)
+    draft = _rag_llm.chat(messages, max_tokens=200, temperature=0.2)
     return {"draft": draft.strip()[:400]}
 
 
@@ -748,7 +756,8 @@ async def search_documents(payload: SearchPayload) -> dict[str, List[SearchResul
     searcher = Searcher(embedder, store, reranker=reranker)
     folders = [f.strip() for f in payload.folders if f and f.strip()]
     try:
-        results = searcher.search(query, top_k=top_k, folders=folders if folders else None)
+        with _EMBED_LOCK:
+            results = searcher.search(query, top_k=top_k, folders=folders if folders else None)
     except ValueError as exc:
         # e.g. index built with a different embedding model - tell the user
         # instead of leaking a raw 500.
@@ -1092,7 +1101,7 @@ def _ask_privacy_blocked(store: SQLiteVectorStore, payload: AskPayload) -> bool:
     if folders:
         clauses = []
         for folder in folders:
-            norm = folder.replace("\\", "/")
+            norm = store._normalize_folder(folder)
             clauses.append("(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)")
             params.extend([norm, norm + "/%"])
         conditions.append("(" + " OR ".join(clauses) + ")")
@@ -1112,6 +1121,25 @@ def _ask_privacy_blocked(store: SQLiteVectorStore, payload: AskPayload) -> bool:
     if conditions:
         sql += " AND " + " AND ".join(conditions)
     row = store.connection.execute(sql, params).fetchone()
+    return row["n"] > 0
+
+
+def _prepared_privacy_blocked(store: SQLiteVectorStore, prepared) -> bool:
+    """Defense in depth: never send a retrieved privacy doc to a remote LLM."""
+    if not (isinstance(_rag_llm, OllamaLLM) and not is_local_url(_rag_llm.base_url)):
+        return False
+    doc_ids = {
+        citation.document_id
+        for citation, _ in prepared.contexts
+        if citation.document_id is not None and citation.document_id >= 0
+    }
+    if not doc_ids:
+        return False
+    placeholders = ",".join("?" for _ in doc_ids)
+    row = store.connection.execute(
+        f"SELECT COUNT(*) AS n FROM documents WHERE privacy = 1 AND id IN ({placeholders})",
+        list(doc_ids),
+    ).fetchone()
     return row["n"] > 0
 
 
@@ -1144,27 +1172,37 @@ async def rag_ask(payload: AskPayload) -> dict:
                     "chat requires a local or localhost LLM"
                 ),
             )
-        answer = await asyncio.to_thread(
-            engine.answer,
-            payload.question.strip(),
-            top_k=max(1, min(payload.top_k, 20)),
-            max_per_doc=max(1, min(payload.max_per_doc, 5)),
-            folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
-            collection_ids=payload.collection_ids or None,
-            favorite=payload.favorite,
-            include_notes=payload.include_notes,
-        )
+        with _EMBED_LOCK:
+            prepared = await asyncio.to_thread(
+                engine.prepare,
+                payload.question.strip(),
+                top_k=max(1, min(payload.top_k, 20)),
+                max_per_doc=max(1, min(payload.max_per_doc, 5)),
+                folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
+                collection_ids=payload.collection_ids or None,
+                favorite=payload.favorite,
+                include_notes=payload.include_notes,
+            )
+        if _prepared_privacy_blocked(store, prepared):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "The retrieved context includes 100% privacy documents - "
+                    "chat requires a local or localhost LLM"
+                ),
+            )
+        answer_text = await asyncio.to_thread(engine.generate, prepared)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
         store.close()
 
     return {
-        "answer": answer.answer,
-        "sources": [asdict(c) for c in answer.sources],
-        "candidates": answer.candidates,
-        "passages": answer.passages,
-        "confident": answer.confident,
+        "answer": answer_text,
+        "sources": [asdict(c) for c, _ in prepared.contexts],
+        "candidates": prepared.candidates,
+        "passages": len(prepared.contexts),
+        "confident": prepared.confident,
     }
 
 
@@ -1190,15 +1228,25 @@ async def rag_ask_stream(payload: AskPayload):
 
     def _work() -> None:
         try:
-            prepared = engine.prepare(
-                payload.question.strip(),
-                top_k=max(1, min(payload.top_k, 20)),
-                max_per_doc=max(1, min(payload.max_per_doc, 5)),
-                folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
-                collection_ids=payload.collection_ids or None,
-                favorite=payload.favorite,
-                include_notes=payload.include_notes,
-            )
+            with _EMBED_LOCK:
+                prepared = engine.prepare(
+                    payload.question.strip(),
+                    top_k=max(1, min(payload.top_k, 20)),
+                    max_per_doc=max(1, min(payload.max_per_doc, 5)),
+                    folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
+                    collection_ids=payload.collection_ids or None,
+                    favorite=payload.favorite,
+                    include_notes=payload.include_notes,
+                )
+            if _prepared_privacy_blocked(store, prepared):
+                events.put(
+                    {
+                        "type": "error",
+                        "detail": "The retrieved context includes 100% privacy "
+                        "documents - chat requires a local or localhost LLM",
+                    }
+                )
+                return
             sources = [asdict(c) for c, _ in prepared.contexts]
             events.put({"type": "status", "state": "reading"})
             events.put(
@@ -1261,7 +1309,7 @@ def _preview_kind(suffix: str, metadata: dict) -> str:
 
 
 @app.get("/preview/media/{document_id}")
-async def preview_media(document_id: int, db: Path | None = None):
+def preview_media(document_id: int, db: Path | None = None):
     """Serve the raw file of a document, resolved only via the database."""
     from fastapi.responses import FileResponse
 
@@ -1286,7 +1334,7 @@ async def preview_media(document_id: int, db: Path | None = None):
 
 
 @app.get("/preview/{document_id}/{chunk_index}")
-async def preview_chunk(document_id: int, chunk_index: int, db: Path | None = None) -> dict:
+def preview_chunk(document_id: int, chunk_index: int, db: Path | None = None) -> dict:
     """Render one chunk of a document for the preview drawer.
 
     The file path is resolved ONLY from the database row (never from the
@@ -1678,6 +1726,85 @@ def _require_available_sources(entries: list[dict[str, Any]]) -> list[dict[str, 
     return entries
 
 
+def _snapshot_user_data(conn) -> dict[str, Any]:
+    """User-authored data keyed by document path, for a safe index rebuild."""
+    notes = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT n.text, n.source, n.prompt, n.created_at, n.updated_at,"
+            " d.path AS doc_path"
+            " FROM document_notes n JOIN documents d ON d.id = n.document_id"
+        ).fetchall()
+    ]
+    memberships = [
+        (r["path"], int(r["collection_id"]))
+        for r in conn.execute(
+            "SELECT d.path AS path, dc.collection_id"
+            " FROM document_collections dc JOIN documents d ON d.id = dc.document_id"
+        ).fetchall()
+    ]
+    favorites = {
+        r["path"]: {"favorite": int(r["favorite"]), "privacy": int(r["privacy"])}
+        for r in conn.execute("SELECT path, favorite, privacy FROM documents").fetchall()
+    }
+    return {"notes": notes, "memberships": memberships, "favorites": favorites}
+
+
+def _restore_user_data(conn, snapshot: dict[str, Any], *, embedder) -> None:
+    """Re-attach notes, collections and favorites to the rebuilt document ids."""
+    id_by_path = {
+        r["path"]: int(r["id"]) for r in conn.execute("SELECT id, path FROM documents").fetchall()
+    }
+    conn.execute("DELETE FROM document_notes")
+    conn.execute("DELETE FROM document_collections")
+
+    note_vectors = None
+    notes = snapshot.get("notes") or []
+    if notes and embedder is not None:
+        try:
+            note_vectors = np.asarray(embedder.embed([n["text"] for n in notes]), dtype="float32")
+        except Exception:  # pragma: no cover - embedding backend hiccup
+            LOGGER.exception("Could not re-embed notes during reindex; keeping text only")
+            note_vectors = None
+
+    for index, note in enumerate(notes):
+        doc_id = id_by_path.get(note["doc_path"])
+        if doc_id is None:
+            continue
+        blob = sqlite3.Binary(note_vectors[index].tobytes()) if note_vectors is not None else None
+        conn.execute(
+            "INSERT INTO document_notes"
+            "(document_id, text, source, prompt, embedding, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                doc_id,
+                note["text"],
+                note["source"],
+                note["prompt"],
+                blob,
+                note["created_at"],
+                note["updated_at"],
+            ),
+        )
+
+    for path, collection_id in snapshot.get("memberships") or []:
+        doc_id = id_by_path.get(path)
+        if doc_id is not None:
+            conn.execute(
+                "INSERT OR IGNORE INTO document_collections(document_id, collection_id)"
+                " VALUES (?, ?)",
+                (doc_id, collection_id),
+            )
+
+    for path, flags in (snapshot.get("favorites") or {}).items():
+        doc_id = id_by_path.get(path)
+        if doc_id is not None:
+            conn.execute(
+                "UPDATE documents SET favorite = ?, privacy = MAX(privacy, ?) WHERE id = ?",
+                (flags["favorite"], flags["privacy"], doc_id),
+            )
+
+
 def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
     embedder = _get_embedder()
     dimension = embedder.dimension
@@ -1686,9 +1813,11 @@ def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
         staging_db = resolved_db.with_name(f".{resolved_db.name}.{job_id}.reindex")
         _ensure_db_parent(resolved_db)
         conn = sqlite3.connect(resolved_db)
+        conn.row_factory = sqlite3.Row
         try:
             # Hold SQLite's cross-process write reservation through rebuild and replacement.
             conn.execute("BEGIN IMMEDIATE")
+            snapshot = _snapshot_user_data(conn)
             row = conn.execute("SELECT value FROM meta WHERE key = 'source_paths'").fetchone()
             available = _require_available_sources(
                 _normalize_source_manifest(json.loads(row[0]) if row else [])
@@ -1733,8 +1862,10 @@ def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
             conn.execute("DELETE FROM meta")
             conn.execute(
                 """INSERT INTO documents
-                   (id, path, title, sha256, mtime, size, privacy, created_at, updated_at)
-                   SELECT id, path, title, sha256, mtime, size, privacy, created_at, updated_at
+                   (id, path, title, sha256, mtime, size, privacy, favorite,
+                    created_at, updated_at)
+                   SELECT id, path, title, sha256, mtime, size, privacy, favorite,
+                          created_at, updated_at
                    FROM rebuilt.documents"""
             )
             conn.execute(
@@ -1744,6 +1875,7 @@ def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
                    FROM rebuilt.chunks"""
             )
             conn.execute("INSERT INTO meta (key, value) SELECT key, value FROM rebuilt.meta")
+            _restore_user_data(conn, snapshot, embedder=embedder)
             conn.commit()
             return merged
         except Exception:
@@ -2105,6 +2237,7 @@ async def reprocess_scanned(db: Path | None = None) -> dict[str, Any]:
                             store=job_store,
                             embedder=embedder,
                             force=True,
+                            modalities=load_settings().get("embedding_modalities") or ["text"],
                         )
                     job["processed"] += 1
                     job["current_file"] = path

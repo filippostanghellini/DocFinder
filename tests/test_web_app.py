@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -1093,3 +1094,150 @@ class TestNotesRoutes:
             json={"document_id": 1, "prompt": "Perché è importante?", "db": str(db_path)},
         )
         assert resp.status_code == 403
+
+
+class TestPrivacyScopeRegression:
+    """Reviewer findings C2/C3: privacy guard must respect normalized scopes."""
+
+    def _seed(self, tmp_path, subdir="docs", privacy=True, favorite=False, note=False):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        folder = tmp_path / subdir
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "privato.pdf"
+        path.write_bytes(b"%PDF-1.4")
+
+        db_path = tmp_path / "scope.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        doc = DocumentMetadata(path=path, title="privato", sha256="sp", mtime=1.0, size=8)
+        chunks = [
+            ChunkRecord(
+                document_path=path,
+                index=0,
+                text="contenuto riservato",
+                metadata={"title": "privato", "page": 1},
+            )
+        ]
+        store.upsert_document(
+            doc, chunks, np.asarray([[1, 0, 0, 0]], dtype="float32"), privacy=privacy
+        )
+        doc_id = store.connection.execute("SELECT id FROM documents").fetchone()["id"]
+        store.set_favorite(doc_id, favorite)
+        if note:
+            import sqlite3 as _sq
+
+            store.add_note(
+                doc_id,
+                "nota riservata sul documento privato",
+                embedding=_sq.Binary(np.asarray([1, 0, 0, 0], dtype="float32").tobytes()),
+            )
+        store.close()
+        return db_path, folder
+
+    def _fake_embedder(self):
+        embedder = MagicMock()
+        embedder.dimension = 4
+        embedder.embed_query.return_value = np.asarray([1.0, 0, 0, 0])
+        return embedder
+
+    def test_trailing_slash_folder_still_blocks_remote_llm(self, tmp_path, monkeypatch):
+        from docfinder.ollama import OllamaLLM
+
+        db_path, folder = self._seed(tmp_path)
+        monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
+        monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
+        monkeypatch.setattr("docfinder.web.app._rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+
+        resp = client.post(
+            "/rag/ask",
+            json={
+                "question": "contenuto riservato",
+                "db": str(db_path),
+                "folders": [str(folder) + "/"],
+            },
+        )
+        assert resp.status_code == 403
+
+    def test_out_of_scope_privacy_note_not_used_with_remote_llm(self, tmp_path, monkeypatch):
+        from docfinder.ollama import OllamaLLM
+
+        db_path, _ = self._seed(tmp_path, privacy=True, favorite=False, note=True)
+        fake_llm = MagicMock()
+        fake_llm.chat.return_value = "senza fonti [1]"
+        monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
+        monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
+        monkeypatch.setattr("docfinder.web.app._rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+
+        resp = client.post(
+            "/rag/ask",
+            json={"question": "nota", "db": str(db_path), "favorite": True},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert all(s["path"] != str(tmp_path / "docs" / "privato.pdf") for s in data["sources"])
+        sent = str(fake_llm.chat.call_args)
+        assert "nota riservata" not in sent
+
+
+class TestRebuildUserData:
+    """Reviewer finding C4: rebuilding the index must remap notes/collections."""
+
+    def test_snapshot_and_restore_user_data_by_path(self, tmp_path):
+        from docfinder.web.app import _restore_user_data, _snapshot_user_data
+
+        db_path = tmp_path / "live.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        for name in ("alpha", "beta"):
+            path = tmp_path / f"{name}.pdf"
+            doc = DocumentMetadata(path=path, title=name, sha256=name, mtime=1.0, size=1)
+            chunks = [ChunkRecord(document_path=path, index=0, text=name, metadata={"title": name})]
+            doc_id, _ = store.init_document(doc)
+            store.insert_chunks(doc_id, chunks, np.zeros((1, 4), dtype="float32"))
+        beta_id = store.connection.execute(
+            "SELECT id FROM documents WHERE path LIKE '%beta.pdf'"
+        ).fetchone()["id"]
+        store.add_note(beta_id, "nota su beta", source="manual")
+        store.set_favorite(beta_id, True)
+        cid = store.add_collection("Contratti")
+        store.set_document_collections(beta_id, [cid])
+        store.close()
+
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            snapshot = _snapshot_user_data(conn)
+            # Simulate the rebuild: same paths, reversed ids.
+            conn.execute("DELETE FROM document_notes")
+            conn.execute("DELETE FROM document_collections")
+            conn.execute("DELETE FROM chunks")
+            conn.execute("DELETE FROM documents")
+            alpha_path = str(tmp_path / "alpha.pdf")
+            beta_path = str(tmp_path / "beta.pdf")
+            conn.execute(
+                "INSERT INTO documents(id,path,title,sha256,mtime,size,privacy) VALUES (1,?,?,?,1,1,0)",
+                (beta_path, "beta", "beta"),
+            )
+            conn.execute(
+                "INSERT INTO documents(id,path,title,sha256,mtime,size,privacy) VALUES (2,?,?,?,1,1,0)",
+                (alpha_path, "alpha", "alpha"),
+            )
+            _restore_user_data(conn, snapshot, embedder=None)
+            conn.commit()
+
+            note = conn.execute(
+                "SELECT n.text, d.path FROM document_notes n JOIN documents d ON d.id=n.document_id"
+            ).fetchone()
+            assert note["path"] == beta_path
+            assert note["text"] == "nota su beta"
+            mem = conn.execute(
+                "SELECT d.path FROM document_collections dc JOIN documents d ON d.id=dc.document_id"
+            ).fetchone()
+            assert mem["path"] == beta_path
+            fav = conn.execute(
+                "SELECT favorite FROM documents WHERE path = ?", (beta_path,)
+            ).fetchone()
+            assert fav["favorite"] == 1
+        finally:
+            conn.close()

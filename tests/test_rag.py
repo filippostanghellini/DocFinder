@@ -749,3 +749,30 @@ class TestLocalLLMChatStream:
         assert text == "ciao"
         call = fake_llama.create_chat_completion.call_args
         assert call[1]["stream"] is True
+
+
+class TestCitationPrecision:
+    def test_citation_carries_chunk_index(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "cit.db", dimension=8)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/cit.pdf"), title="Cit", sha256="c", mtime=1.0, size=1
+            )
+            chunks = [
+                ChunkRecord(
+                    document_path=doc.path, index=i, text=f"chunk {i}", metadata={"page": i + 1}
+                )
+                for i in range(5)
+            ]
+            store.upsert_document(doc, chunks, np.zeros((5, 8), dtype="float32"))
+
+            searcher = MagicMock()
+            searcher.search.return_value = [_hit("/tmp/cit.pdf", "Cit", 3, 0.9, "chunk 3", page=4)]
+            llm = MagicMock()
+            llm.chat.return_value = "risposta [1]"
+            engine = RAGEngine(searcher, store, llm)
+
+            out = engine.answer("domanda")
+            assert out.sources[0].chunk_index == 3
+        finally:
+            store.close()

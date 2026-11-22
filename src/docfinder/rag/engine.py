@@ -61,6 +61,7 @@ class Citation:
     document_id: int
     path: str
     title: str
+    chunk_index: int = 0
     page: int | None = None
     line_start: int | None = None
     start_sec: float | None = None
@@ -304,6 +305,7 @@ class RAGEngine:
             document_id=-1,
             path=str(result.path),
             title=result.title,
+            chunk_index=result.chunk_index,
             page=result.metadata.get("page"),
             line_start=result.metadata.get("line_start"),
             start_sec=result.metadata.get("start_sec"),
