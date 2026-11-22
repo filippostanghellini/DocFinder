@@ -33,9 +33,11 @@ from docfinder.embedding.encoder import (
     ollama_tag_for_modalities,
 )
 from docfinder.index.indexer import Indexer
+from docfinder.index.jobs import IndexJobQueue, run_index_event
 from docfinder.index.reranker import Reranker
 from docfinder.index.search import Searcher, SearchResult
 from docfinder.index.storage import SQLiteVectorStore
+from docfinder.index.watcher import FolderWatcher, reconcile
 from docfinder.ollama import (
     OllamaEmbedder,
     OllamaError,
@@ -173,11 +175,134 @@ async def lifespan(app: FastAPI):
     # Pre-load the embedder in the background so the server starts (and the
     # desktop window opens) without waiting for the model download/load.
     threading.Thread(target=_preload_embedder, daemon=True).start()
+    # Watched-folder sync: start the observer and catch up on offline changes.
+    try:
+        _start_sync()
+        threading.Thread(target=_startup_reconcile, daemon=True).start()
+    except Exception:  # pragma: no cover - defensive
+        LOGGER.exception("failed to start folder sync")
     yield
+    _stop_sync()
 
 
 app = FastAPI(title="DocFinder Web", version=DOCFINDER_VERSION, lifespan=lifespan)
 app.include_router(frontend_router)
+
+
+# ── Watched-folder sync ────────────────────────────────────────────────────
+
+_EMBED_LOCK = threading.Lock()
+_sync_state: dict[str, Any] = {"watcher": None, "queue": None, "store": None}
+
+
+def _sync_store() -> SQLiteVectorStore:
+    if _sync_state["store"] is None:
+        db_path = _resolve_db_path(None)
+        embedder = _get_embedder()
+        _sync_state["store"] = SQLiteVectorStore(db_path, dimension=embedder.dimension)
+    return _sync_state["store"]
+
+
+def _sync_runner(event) -> None:
+    # shortcut: <one embedder shared by jobs and queries>, <serialize before sharing more>
+    with _EMBED_LOCK:
+        run_index_event(event, store=_sync_store(), embedder=_get_embedder())
+
+
+def _start_sync() -> None:
+    folders = load_settings().get("watched_folders") or []
+    if not folders:
+        return
+    sync_queue = IndexJobQueue(_sync_runner)
+    sync_queue.start()
+    watcher = FolderWatcher(sync_queue.submit, debounce=2.0)
+    watcher.start(folders)
+    _sync_state.update(watcher=watcher, queue=sync_queue)
+    LOGGER.info("watched-folder sync started for %s", folders)
+
+
+def _stop_sync() -> None:
+    watcher = _sync_state.get("watcher")
+    sync_queue = _sync_state.get("queue")
+    if watcher is not None:
+        watcher.stop()
+    if sync_queue is not None:
+        sync_queue.stop(join=True)
+    store = _sync_state.get("store")
+    if store is not None:
+        store.close()
+    _sync_state.update(watcher=None, queue=None, store=None)
+
+
+def _startup_reconcile() -> None:
+    """Catch up on changes made while the app was closed."""
+    try:
+        folders = load_settings().get("watched_folders") or []
+        if not folders:
+            return
+        if _sync_state.get("queue") is None:
+            sync_queue = IndexJobQueue(_sync_runner)
+            sync_queue.start()
+            _sync_state["queue"] = sync_queue
+        store = _sync_store()
+        count = reconcile(folders, store, on_event=lambda ev: _sync_state["queue"].submit(ev))
+        LOGGER.info("startup reconcile queued %d events", count)
+    except Exception:  # pragma: no cover - defensive
+        LOGGER.exception("startup reconcile failed")
+
+
+class SyncFoldersPayload(BaseModel):
+    add: List[str] = []
+    remove: List[str] = []
+
+
+@app.get("/sync/status")
+async def sync_status() -> dict:
+    """Watched folders plus pending job count for the sync card."""
+    settings = load_settings()
+    sync_queue = _sync_state.get("queue")
+    return {
+        "watched_folders": settings.get("watched_folders", []),
+        "pending": sync_queue.pending if sync_queue else 0,
+    }
+
+
+@app.post("/sync/folders")
+async def sync_folders(payload: SyncFoldersPayload) -> dict:
+    """Add or remove watched folders; restarts the observer on success."""
+    add = [a.strip() for a in payload.add if a and a.strip()]
+    remove = {r.strip() for r in payload.remove if r and r.strip()}
+
+    validated: List[Path] = []
+    if add:
+        validated = _validate_paths(add)  # 400/403/404 on bad input
+
+    settings = load_settings()
+    folders = [f for f in settings.get("watched_folders", []) if str(f).strip() not in remove]
+    for folder in validated:
+        if str(folder) not in folders:
+            folders.append(str(folder))
+    settings["watched_folders"] = folders
+    _save_settings(settings)
+
+    _stop_sync()
+    _start_sync()
+    return {"watched_folders": folders}
+
+
+@app.post("/sync/reconcile")
+async def sync_reconcile() -> dict:
+    """Manually catch up watched folders; returns queued event count."""
+    folders = load_settings().get("watched_folders") or []
+    if not folders:
+        return {"events": 0}
+    if _sync_state.get("queue") is None:
+        sync_queue = IndexJobQueue(_sync_runner)
+        sync_queue.start()
+        _sync_state["queue"] = sync_queue
+    store = _sync_store()
+    count = reconcile(folders, store, on_event=lambda ev: _sync_state["queue"].submit(ev))
+    return {"events": count}
 
 
 class SearchPayload(BaseModel):

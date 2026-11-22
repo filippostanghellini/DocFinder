@@ -43,6 +43,7 @@ _DEFAULTS: dict = {
     "ollama_api_key": "",
     "llm_backend": "local",  # "local" | "ollama"
     "llm_model": "",
+    "watched_folders": [],  # folders kept in sync while the app is open
 }
 
 VALID_MODALITIES: tuple[str, ...] = ("text", "image", "audio")
@@ -62,6 +63,7 @@ def load_settings() -> dict:
     defaults = {
         **_DEFAULTS,
         "embedding_modalities": list(_DEFAULTS["embedding_modalities"]),
+        "watched_folders": list(_DEFAULTS["watched_folders"]),
         "hotkey": _default_hotkey(),
     }
     path = get_settings_path()
@@ -71,6 +73,9 @@ def load_settings() -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
         merged = {**defaults, **data}
         merged["embedding_modalities"] = normalize_modalities(merged.get("embedding_modalities"))
+        merged["watched_folders"] = [
+            str(f) for f in (merged.get("watched_folders") or []) if str(f).strip()
+        ]
         return merged
     except Exception as exc:
         logger.warning("Failed to read settings from %s: %s", path, exc)

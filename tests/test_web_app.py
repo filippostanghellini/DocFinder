@@ -842,3 +842,82 @@ class TestPreview:
         resp = client.get(f"/preview/media/{doc_id}", params={"db": str(db_path)})
         assert resp.status_code == 200
         assert b"ciao" in resp.content
+
+
+class TestSync:
+    """Watched-folder settings and the sync endpoints (isolated settings file)."""
+
+    @pytest.fixture(autouse=True)
+    def _isolated_settings(self, tmp_path, monkeypatch):
+        settings_file = tmp_path / "settings.json"
+        monkeypatch.setattr("docfinder.settings.get_settings_path", lambda: settings_file)
+        from docfinder.web import app as webapp
+
+        fake_embedder = MagicMock()
+        fake_embedder.dimension = 4
+        fake_embedder.embed_query.return_value = np.zeros(4)
+        fake_embedder.embed.return_value = np.zeros((1, 4))
+        monkeypatch.setattr(webapp, "_get_embedder", lambda: fake_embedder)
+        monkeypatch.setattr(webapp, "_resolve_db_path", lambda db: tmp_path / "sync.db")
+        yield webapp
+        webapp._stop_sync()
+
+    def test_sync_folders_add_remove_roundtrip(self, tmp_path):
+        import shutil
+        import uuid
+
+        from docfinder.settings import load_settings
+
+        folder = Path.home() / "Library" / "Caches" / f"docfinder-sync-test-{uuid.uuid4().hex[:8]}"
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            resp = client.post("/sync/folders", json={"add": [str(folder)]})
+            assert resp.status_code == 200
+            assert resp.json()["watched_folders"] == [str(folder)]
+            assert str(folder) in load_settings()["watched_folders"]
+
+            resp = client.get("/sync/status")
+            assert resp.status_code == 200
+            assert resp.json()["watched_folders"] == [str(folder)]
+
+            resp = client.post("/sync/folders", json={"remove": [str(folder)]})
+            assert resp.status_code == 200
+            assert resp.json()["watched_folders"] == []
+            assert load_settings()["watched_folders"] == []
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_sync_folders_rejects_outside_home(self):
+        resp = client.post("/sync/folders", json={"add": ["/etc"]})
+        assert resp.status_code == 403
+
+    def test_sync_reconcile_without_folders(self):
+        resp = client.post("/sync/reconcile")
+        assert resp.status_code == 200
+        assert resp.json() == {"events": 0}
+
+    def test_embed_lock_serializes_jobs(self, tmp_path, monkeypatch):
+        from docfinder.index.watcher import WatchEvent
+        from docfinder.web import app as webapp
+
+        sync_queue = webapp.IndexJobQueue(webapp._sync_runner)
+        sync_queue.start()
+        webapp._sync_state["queue"] = sync_queue
+        try:
+            webapp._EMBED_LOCK.acquire()
+            try:
+                sync_queue.submit(WatchEvent(path=str(tmp_path / "missing.txt"), kind="created"))
+                deadline = time.monotonic() + 0.5
+                while time.monotonic() < deadline and sync_queue.pending == 0:
+                    time.sleep(0.02)
+                # The job is parked: the runner cannot take the lock we hold.
+                assert sync_queue.pending == 1
+            finally:
+                webapp._EMBED_LOCK.release()
+
+            deadline = time.monotonic() + 2.0
+            while time.monotonic() < deadline and sync_queue.pending > 0:
+                time.sleep(0.02)
+            assert sync_queue.pending == 0
+        finally:
+            sync_queue.stop(join=True)
