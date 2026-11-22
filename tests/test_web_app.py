@@ -760,3 +760,84 @@ class TestRagAsk:
         done = events[-1]
         assert done["answer"] == "Risposta"
         assert done["sources"]
+
+
+class TestPreview:
+    """GET /preview/{doc_id}/{chunk_index} and /preview/media/{doc_id}."""
+
+    def _seed(self, tmp_path, path, text, metadata, privacy=False):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        db_path = tmp_path / "preview.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        doc = DocumentMetadata(
+            path=Path(path), title=path, sha256=f"sha-{path}", mtime=1.0, size=10
+        )
+        chunks = [ChunkRecord(document_path=doc.path, index=0, text=text, metadata=metadata)]
+        store.upsert_document(doc, chunks, np.zeros((1, 4), dtype="float32"), privacy=privacy)
+        doc_id = store.connection.execute("SELECT id FROM documents").fetchone()["id"]
+        store.close()
+        return db_path, doc_id
+
+    def test_preview_pdf_returns_page_image_and_highlights(self, tmp_path):
+        import fitz
+
+        pdf_path = tmp_path / "contratto.pdf"
+        doc = fitz.open()
+        doc.new_page()  # page 1 (empty)
+        page2 = doc.new_page()
+        page2.insert_text((72, 96), "Il contratto si rinnova automaticamente per 12 mesi")
+        doc.save(str(pdf_path))
+        doc.close()
+
+        db_path, doc_id = self._seed(
+            tmp_path,
+            str(pdf_path),
+            "Il contratto si rinnova automaticamente per 12 mesi",
+            {"title": "contratto.pdf", "page": 2},
+        )
+
+        resp = client.get(f"/preview/{doc_id}/0", params={"db": str(db_path)})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["kind"] == "pdf"
+        assert data["page"] == 2
+        assert data["total_pages"] == 2
+        assert data["image"].startswith("data:image/png")
+        assert data["highlights"], "expected highlight rects for the chunk text"
+
+    def test_preview_text_returns_line_window(self, tmp_path):
+        py_path = tmp_path / "script.py"
+        lines = [f"line {i}" for i in range(1, 31)]
+        py_path.write_text("\n".join(lines), encoding="utf-8")
+
+        db_path, doc_id = self._seed(
+            tmp_path, str(py_path), "line 11", {"title": "script.py", "line_start": 11, "line_end": 11}
+        )
+
+        resp = client.get(f"/preview/{doc_id}/0", params={"db": str(db_path)})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["kind"] == "text"
+        assert data["lines"]["start"] <= 11 <= data["lines"]["end"]
+        assert "line 11" in data["text"]
+
+    def test_preview_unknown_document_404(self, tmp_path):
+        db_path, _ = self._seed(
+            tmp_path, "/tmp/x.txt", "x", {"title": "x"}
+        )
+        resp = client.get("/preview/999/0", params={"db": str(db_path)})
+        assert resp.status_code == 404
+
+    def test_preview_media_refuses_missing_file_404(self, tmp_path):
+        db_path, doc_id = self._seed(tmp_path, "/tmp/gone.pdf", "x", {"title": "gone"})
+        resp = client.get(f"/preview/media/{doc_id}", params={"db": str(db_path)})
+        assert resp.status_code == 404
+
+    def test_preview_media_serves_existing_file(self, tmp_path):
+        txt_path = tmp_path / "real.txt"
+        txt_path.write_text("ciao", encoding="utf-8")
+        db_path, doc_id = self._seed(tmp_path, str(txt_path), "ciao", {"title": "real"})
+        resp = client.get(f"/preview/media/{doc_id}", params={"db": str(db_path)})
+        assert resp.status_code == 200
+        assert b"ciao" in resp.content

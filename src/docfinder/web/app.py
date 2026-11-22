@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import logging
 import os
@@ -44,6 +46,12 @@ from docfinder.ollama import (
 from docfinder.rag.engine import RAGEngine
 from docfinder.settings import load_settings, normalize_modalities
 from docfinder.settings import save_settings as _save_settings
+from docfinder.utils.files import (
+    AUDIO_VIDEO_EXTENSIONS,
+    CODE_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    TEXT_EXTENSIONS,
+)
 from docfinder.web import updater
 from docfinder.web.frontend import router as frontend_router
 
@@ -773,6 +781,153 @@ async def rag_ask_stream(payload: AskPayload):
             yield _sse(item)
 
     return StreamingResponse(_event_stream(), media_type="text/event-stream")
+
+
+_AUDIO_EXTS = frozenset({".wav", ".mp3", ".m4a", ".flac", ".ogg"})
+_PREVIEW_TEXT_PREVIEW_CHARS = 200_000
+
+
+def _preview_kind(suffix: str, metadata: dict) -> str:
+    if suffix == ".pdf":
+        return "pdf"
+    if suffix in IMAGE_EXTENSIONS:
+        return "image"
+    if suffix in AUDIO_VIDEO_EXTENSIONS:
+        return "audio" if suffix in _AUDIO_EXTS else "video"
+    if suffix in (TEXT_EXTENSIONS | CODE_EXTENSIONS):
+        return "text"
+    return "office"
+
+
+@app.get("/preview/media/{document_id}")
+async def preview_media(document_id: int, db: Path | None = None):
+    """Serve the raw file of a document, resolved only via the database."""
+    from fastapi.responses import FileResponse
+
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    store = SQLiteVectorStore(resolved_db, dimension=0)
+    try:
+        row = store.connection.execute(
+            "SELECT path FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+    finally:
+        store.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    path = Path(row["path"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found on disk: {path}")
+    return FileResponse(path)
+
+
+@app.get("/preview/{document_id}/{chunk_index}")
+async def preview_chunk(document_id: int, chunk_index: int, db: Path | None = None) -> dict:
+    """Render one chunk of a document for the preview drawer.
+
+    The file path is resolved ONLY from the database row (never from the
+    request), so this endpoint can never read arbitrary files.
+    """
+    import fitz
+
+    from docfinder.ingestion.pdf_loader import render_pdf_page_image
+
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    store = SQLiteVectorStore(resolved_db, dimension=0)
+    try:
+        doc_row = store.connection.execute(
+            "SELECT id, path, title FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        if doc_row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        chunk_row = store.connection.execute(
+            "SELECT text, metadata FROM chunks WHERE document_id = ? AND chunk_index = ?",
+            (document_id, chunk_index),
+        ).fetchone()
+        if chunk_row is None:
+            raise HTTPException(status_code=404, detail="Chunk not found")
+    finally:
+        store.close()
+
+    path = Path(doc_row["path"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found on disk: {path}")
+
+    text = chunk_row["text"] or ""
+    metadata = json.loads(chunk_row["metadata"]) if chunk_row["metadata"] else {}
+    kind = _preview_kind(path.suffix.lower(), metadata)
+
+    out: dict[str, Any] = {
+        "kind": kind,
+        "title": doc_row["title"] or path.name,
+        "path": str(path),
+        "text": text,
+    }
+
+    if kind == "pdf":
+        try:
+            pdf = fitz.open(path)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=f"Cannot open PDF: {exc}") from exc
+        try:
+            out["total_pages"] = pdf.page_count
+            page_no = max(1, min(int(metadata.get("page") or 1), pdf.page_count))
+            out["page"] = page_no
+            page = pdf[page_no - 1]
+            needle = " ".join(text[:120].split())
+            highlights: list[list[float]] = []
+            if needle:
+                try:
+                    for rect in (page.search_for(needle) or [])[:4]:
+                        highlights.append(
+                            [
+                                round(rect.x0 / page.rect.width, 4),
+                                round(rect.y0 / page.rect.height, 4),
+                                round(rect.width / page.rect.width, 4),
+                                round(rect.height / page.rect.height, 4),
+                            ]
+                        )
+                except Exception:  # pragma: no cover - defensive
+                    highlights = []
+            out["highlights"] = highlights
+            image = render_pdf_page_image(path, page_no, dpi=110)
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            out["image"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        finally:
+            pdf.close()
+
+    elif kind == "text":
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=f"Cannot read file: {exc}") from exc
+        if len(raw) > _PREVIEW_TEXT_PREVIEW_CHARS:
+            raw = raw[:_PREVIEW_TEXT_PREVIEW_CHARS]
+        lines = raw.splitlines()
+        line_start = metadata.get("line_start")
+        line_end = metadata.get("line_end")
+        if line_start is not None:
+            start = max(1, int(line_start) - 8)
+            end = min(len(lines), int(line_end or line_start) + 8)
+        else:
+            start = 1
+            end = min(len(lines), 40)
+        out["lines"] = {"start": start, "end": end}
+        out["text"] = "\n".join(lines[start - 1 : end]) or raw[:400]
+
+    elif kind in ("image", "audio", "video"):
+        out["media_url"] = f"/preview/media/{document_id}"
+        if metadata.get("start_sec") is not None:
+            out["timestamp"] = float(metadata["start_sec"])
+
+    return out
 
 
 def _open_pdf_at_page(path: Path, page: int) -> bool:
