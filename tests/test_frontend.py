@@ -83,3 +83,54 @@ class TestRagSettingsUiRegression:
             in t
         )
         assert ".model-badge.recommended" in t
+
+
+class TestShellV3:
+    """DocFinder 3.0 shell: Ask view, wave identity, preview drawer, org UI."""
+
+    @property
+    def template(self) -> str:
+        return _load_template("index.html")
+
+    def test_shell_has_ask_view_and_wave_identity(self) -> None:
+        t = self.template
+        assert 'id="ask-section"' in t
+        assert 'id="ask-input"' in t
+        assert 'data-tab="ask"' in t
+        assert 'id="wave-mark"' in t
+
+    def test_shell_has_preview_drawer_and_org(self) -> None:
+        t = self.template
+        assert 'id="preview-drawer"' in t
+        assert 'id="sidebar-collections"' in t
+        assert 'id="sync-status"' in t
+
+    def test_ask_consumes_stream_endpoint(self) -> None:
+        t = self.template
+        assert "/rag/ask/stream" in t
+        assert '"token"' in t or "'token'" in t
+
+    def test_preview_route_used_for_sources(self) -> None:
+        t = self.template
+        assert "/preview/" in t
+
+    def test_reduced_motion_freezes_wave(self) -> None:
+        t = self.template
+        assert "prefers-reduced-motion: reduce" in t
+
+    def test_legacy_views_survive(self) -> None:
+        t = self.template
+        for marker in (
+            'id="query"',
+            'id="rag-enabled"',
+            "loadSettingsTab",
+            "renderResult",
+            "loadDocuments",
+            "escHtml",
+        ):
+            assert marker in t, marker
+
+    def test_notes_render_escaped(self) -> None:
+        t = self.template
+        assert "escHtml" in t
+        assert 'id="preview-notes"' in t

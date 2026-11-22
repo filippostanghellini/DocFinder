@@ -1354,9 +1354,229 @@
         .hero-title { font-size: 1.35rem; }
       }
     </style>
+    <style>
+      /* ── DocFinder 3.0 shell: sidebar, Ask, preview drawer, wave identity ── */
+      :root { --wave-violet: #6366f1; }
+      @media (prefers-color-scheme: dark) { :root { --wave-violet: #818cf8; } }
+
+      .app-shell {
+        display: grid;
+        grid-template-columns: 232px minmax(0, 1fr);
+        gap: 0;
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 1.5rem;
+        align-items: start;
+      }
+      @media (max-width: 900px) { .app-shell { grid-template-columns: 1fr; } .sidebar { display: none; } }
+
+      .sidebar {
+        position: sticky;
+        top: calc(var(--header-h) + 12px);
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        padding: 0.9rem 0.9rem 1.2rem;
+        margin-top: 1rem;
+        background: var(--bg-1);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-sm);
+      }
+      .sidebar .tab {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-height: 34px;
+        padding: 0 0.7rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.88rem;
+        color: var(--text-2);
+        background: transparent;
+        border: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .sidebar .tab.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+      .sidebar .tab:hover { color: var(--text-0); }
+      .sidebar-label {
+        margin: 0.9rem 0.4rem 0.3rem;
+        font-size: 0.64rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--text-3);
+        font-weight: 700;
+      }
+      .sidebar-collection {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        min-height: 28px;
+        padding: 0 0.7rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.82rem;
+        color: var(--text-2);
+        cursor: pointer;
+      }
+      .sidebar-collection:hover { color: var(--text-0); background: var(--bg-2); }
+      .sidebar-collection .count { margin-left: auto; font-size: 0.68rem; color: var(--text-3); }
+      .sidebar .sync-card {
+        margin-top: 0.9rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.55rem 0.7rem;
+        font-size: 0.74rem;
+        color: var(--text-2);
+      }
+      .sidebar .sync-card .dot {
+        display: inline-block;
+        width: 7px; height: 7px;
+        border-radius: 50%;
+        background: var(--success);
+        margin-right: 0.35rem;
+      }
+
+      /* Wave mark */
+      .wave-mark { overflow: visible; }
+      .wave-mark .wv-mid { stroke: var(--wave-violet); }
+
+      /* Ask view */
+      #ask-section { display: none; }
+      #ask-section.active { display: block; }
+      .ask-wrap { max-width: 760px; margin: 0 auto; }
+      .ask-log { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 0 1.2rem; min-height: 30vh; }
+      .ask-question {
+        align-self: flex-end;
+        max-width: 78%;
+        background: var(--primary-light);
+        border: 1px solid var(--border);
+        border-radius: var(--radius) var(--radius) 4px var(--radius);
+        padding: 0.6rem 0.9rem;
+        font-size: 0.88rem;
+        line-height: 1.5;
+      }
+      .ask-answer { max-width: 100%; }
+      .ask-answer-head { display: flex; align-items: center; gap: 0.45rem; font-size: 0.74rem; font-weight: 600; color: var(--text-2); margin-bottom: 0.4rem; }
+      .ask-answer-text { font-size: 0.98rem; line-height: 1.65; }
+      .ask-cite {
+        display: inline-grid; place-items: center;
+        min-width: 17px; height: 17px; padding: 0 4px; margin: 0 1px;
+        border-radius: 4px; background: var(--primary-light); color: var(--primary);
+        font-size: 0.66rem; font-weight: 700; vertical-align: 2px; cursor: pointer;
+      }
+      .ask-status { display: flex; align-items: flex-start; gap: 0.6rem; }
+      .ask-avatar {
+        width: 30px; height: 30px; flex: 0 0 30px;
+        border-radius: var(--radius-sm);
+        background: var(--primary-light);
+        display: grid; place-items: center;
+        color: var(--text-0);
+      }
+      .ask-avatar .wave-mark { width: 23px; height: 23px; }
+      .ask-avatar.searching .wv1 { animation: wvRipple 1.5s ease-in-out infinite; }
+      .ask-avatar.searching .wv2 { animation: wvRipple 1.5s ease-in-out .16s infinite; }
+      .ask-avatar.searching .wv3 { animation: wvRipple 1.5s ease-in-out .32s infinite; }
+      .ask-avatar.reading .wv1, .ask-avatar.reading .wv2, .ask-avatar.reading .wv3 {
+        stroke-dasharray: 100; stroke-dashoffset: 100;
+        animation: wvDraw 2.6s ease-in-out infinite;
+      }
+      .ask-avatar.writing .wv1, .ask-avatar.writing .wv2, .ask-avatar.writing .wv3 {
+        stroke-dasharray: 100; stroke-dashoffset: 100;
+        animation: wvDraw 2s ease-out infinite;
+      }
+      .ask-avatar.idle .wave-mark { animation: wvBreathe 4.5s ease-in-out infinite; }
+      .ask-status-line { font-size: 0.8rem; font-weight: 600; color: var(--text-2); padding-top: 3px; }
+      .ask-status-sub { font-size: 0.7rem; color: var(--text-3); margin-top: 2px; }
+      .ask-dots { display: inline-flex; gap: 3px; margin-left: 4px; }
+      .ask-dots i { width: 3px; height: 3px; border-radius: 50%; background: var(--primary); display: block; animation: wvDot 1.2s ease-in-out infinite; }
+      .ask-dots i:nth-child(2) { animation-delay: .15s; }
+      .ask-dots i:nth-child(3) { animation-delay: .3s; }
+      .ask-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.5rem; margin-top: 0.8rem; }
+      .ask-source {
+        border: 1px solid var(--border); background: var(--bg-1);
+        border-radius: var(--radius-sm); padding: 0.55rem 0.65rem; cursor: pointer; text-align: left;
+      }
+      .ask-source:hover { border-color: var(--primary); }
+      .ask-source .src-top { display: flex; align-items: center; justify-content: space-between; font-size: 0.6rem; color: var(--text-3); }
+      .ask-source .src-name { font-size: 0.74rem; font-weight: 600; margin-top: 0.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ask-source .src-meta { font-size: 0.64rem; color: var(--text-3); margin-top: 2px; }
+      .ask-source .src-snip { font-size: 0.68rem; color: var(--text-2); line-height: 1.45; margin-top: 0.3rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .ask-source .src-note { font-size: 0.58rem; font-weight: 700; letter-spacing: 0.06em; color: #b45309; background: #fef3c7; border-radius: 3px; padding: 1px 4px; }
+      .ask-composer { display: flex; gap: 0.5rem; align-items: center; }
+      .ask-composer input {
+        flex: 1; padding: 0.65rem 0.9rem;
+        border-radius: var(--radius); border: 1px solid var(--border);
+        background: var(--bg-1); color: var(--text-0); font-size: 0.9rem;
+      }
+      .ask-composer input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+      .ask-trace { font-size: 0.68rem; color: var(--text-3); margin-top: 0.5rem; }
+      @keyframes wvRipple { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+      @keyframes wvDraw { 0% { stroke-dashoffset: 100; } 30%,100% { stroke-dashoffset: 0; } }
+      @keyframes wvBreathe { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-0.8px); } }
+      @keyframes wvDot { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        .ask-avatar *, .wave-mark *, .ask-dots i { animation: none !important; }
+      }
+
+      /* Preview drawer */
+      #preview-drawer {
+        position: fixed; top: 0; right: 0; bottom: 0;
+        width: min(420px, 92vw);
+        background: var(--bg-1);
+        border-left: 1px solid var(--border);
+        box-shadow: var(--shadow-xl);
+        transform: translateX(105%);
+        transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        z-index: 300;
+        display: flex; flex-direction: column;
+      }
+      #preview-drawer.open { transform: translateX(0); }
+      .preview-head { display: flex; align-items: center; justify-content: space-between; padding: 0.8rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.8rem; font-weight: 600; color: var(--text-2); }
+      .preview-body { flex: 1; overflow: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.9rem; }
+      .preview-page { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
+      .preview-page img { display: block; width: 100%; }
+      .preview-hl { position: absolute; background: rgba(250, 204, 21, 0.35); box-shadow: inset 2px 0 0 var(--primary); border-radius: 2px; pointer-events: none; }
+      .preview-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; line-height: 1.6; white-space: pre-wrap; color: var(--text-1); background: var(--bg-2); border-radius: var(--radius-sm); padding: 0.8rem; max-height: 55vh; overflow: auto; }
+      .preview-text mark { background: #fde68a; color: inherit; border-radius: 2px; padding: 0 2px; }
+      .preview-foot { border-top: 1px solid var(--border); padding: 0.7rem 1rem; display: flex; gap: 0.5rem; }
+      .preview-foot .btn { flex: 1; text-align: center; }
+      .preview-media { width: 100%; border-radius: var(--radius-sm); background: #000; }
+      .postit {
+        background: #fff7d6; border: 1px solid #f0e0a6; border-radius: 5px;
+        padding: 0.6rem 0.7rem 0.55rem; color: #5b4a12; position: relative;
+        box-shadow: 0 8px 20px rgba(120, 90, 20, 0.12);
+      }
+      .postit::after { content: ''; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 13px 13px 0; border-color: transparent #f3e6b5 transparent transparent; }
+      .postit-head { display: flex; align-items: center; gap: 0.4rem; }
+      .postit-label { font-size: 0.6rem; font-weight: 800; letter-spacing: 0.1em; color: #a16207; }
+      .postit-source { font-size: 0.6rem; color: #b08a2e; }
+      .postit-ai { margin-left: auto; font-size: 0.74rem; color: #a16207; background: transparent; border: none; cursor: pointer; }
+      .postit-text { font-size: 0.78rem; line-height: 1.55; margin-top: 0.3rem; }
+      .postit-actions { display: flex; gap: 0.5rem; margin-top: 0.4rem; font-size: 0.62rem; color: #a16207; }
+      .postit-actions button { background: transparent; border: none; color: #a16207; cursor: pointer; font-size: 0.62rem; }
+      .postit textarea {
+        width: 100%; min-height: 70px; margin-top: 0.3rem;
+        background: transparent; border: 1px dashed #d9c879; border-radius: 4px;
+        color: #5b4a12; font: inherit; font-size: 0.78rem; padding: 0.35rem; resize: vertical;
+      }
+      .note-chip { font-size: 0.6rem; color: #a16207; background: #fef3c7; border-radius: 3px; padding: 1px 4px; margin-left: 4px; }
+    </style>
   </head>
   <body>
     <!-- ── Spotlight overlay ──────────────────────────────────────────────── -->
+    <!-- ── Preview drawer ─────────────────────────────────────────────────── -->
+    <div id="preview-drawer" role="dialog" aria-label="Anteprima documento" aria-hidden="true">
+      <div class="preview-head">
+        <span id="preview-title">Anteprima</span>
+        <button class="btn btn-secondary btn-sm" id="preview-close" type="button">×</button>
+      </div>
+      <div class="preview-body" id="preview-body"></div>
+      <div class="preview-foot">
+        <button class="btn btn-secondary btn-sm" id="preview-open-file" type="button">Apri file</button>
+        <button class="btn btn-secondary btn-sm" id="preview-reveal" type="button">Mostra nel Finder</button>
+      </div>
+    </div>
+
     <div id="spotlight-overlay" role="dialog" aria-modal="true" aria-label="Quick Search">
       <div class="spotlight-box">
         <div class="spotlight-search-bar">
@@ -1381,45 +1601,65 @@
     <header>
       <div class="header-inner">
         <div class="logo">
-          <div class="logo-mark">
-            <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
-              <g transform="translate(0.5,1)">
-                <path d="M62 27V23c0-4.5-3.5-8-8-8H33c-3 0-5.5 1.2-7.5 3.2l-7.3 7.3c-2 2-3.2 4.5-3.2 7.5v42c0 4.5 3.5 8 8 8h31c4.5 0 8-3.5 8-8v-3" stroke="white" stroke-width="6.1" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M31 15.5V25c0 3.5-2.5 6-6 6h-9.5" stroke="white" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>
-                <line x1="25" y1="44" x2="36" y2="44" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
-                <line x1="25" y1="54" x2="36" y2="54" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
-                <line x1="25" y1="64" x2="33" y2="64" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
-                <circle cx="60" cy="50" r="14.5" stroke="white" stroke-width="6.1"/>
-                <line x1="72.5" y1="62.5" x2="83" y2="73" stroke="white" stroke-width="8.6" stroke-linecap="round"/>
-              </g>
+          <div class="logo-mark" id="wave-mark">
+            <svg class="wave-mark" width="18" height="18" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
             </svg>
           </div>
           <h1>DocFinder</h1>
         </div>
-        <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="search" role="tab" aria-selected="true">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-            Search
-          </button>
-          <button class="tab" data-tab="index" role="tab" aria-selected="false">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 2h5l2 2h5v10H2V2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 7v5M6 10l2 2 2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Index
-          </button>
-          <button class="tab" data-tab="documents" role="tab" aria-selected="false">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            Library
-          </button>
-          <button class="tab" data-tab="settings" role="tab" aria-selected="false">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            Settings
-          </button>
-        </nav>
       </div>
     </header>
 
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Navigation">
+        <button class="tab active" data-tab="ask" role="tab" aria-selected="true">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l2-5.4a8.4 8.4 0 1 1 16-4.1Z" stroke="currentColor" stroke-width="1.4" transform="scale(0.7) translate(1,1)"/></svg>
+          Chiedi
+        </button>
+        <button class="tab" data-tab="search" role="tab" aria-selected="false">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          Cerca
+        </button>
+        <button class="tab" data-tab="documents" role="tab" aria-selected="false">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          Libreria
+        </button>
+        <button class="tab" data-tab="index" role="tab" aria-selected="false">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 2h5l2 2h5v10H2V2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 7v5M6 10l2 2 2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Indicizza
+        </button>
+        <button class="tab" data-tab="settings" role="tab" aria-selected="false">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          Impostazioni
+        </button>
+
+        <div class="sidebar-label">Collezioni</div>
+        <div id="sidebar-collections"></div>
+
+        <div class="sync-card" id="sync-status">
+          <span class="dot"></span>
+          <span id="sync-status-text">Indice locale</span>
+        </div>
+      </aside>
+
     <main>
+      <!-- ── Ask (Chiedi alla libreria) ───────────────────────────────────── -->
+      <div id="ask-section" class="section active" role="tabpanel">
+        <div class="ask-wrap">
+          <div class="ask-log" id="ask-log" aria-live="polite"></div>
+          <form class="ask-composer" id="ask-form">
+            <input id="ask-input" type="text" placeholder="Fai una domanda su tutta la libreria…" autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="ask-btn">Chiedi</button>
+          </form>
+          <div class="ask-trace" id="ask-trace"></div>
+        </div>
+      </div>
+
       <!-- ── Search ───────────────────────────────────────────────────────── -->
-      <div id="search-section" class="section active" role="tabpanel">
+      <div id="search-section" class="section" role="tabpanel">
         <div class="hero">
           <h2 class="hero-title">Find anything, instantly</h2>
           <p class="hero-sub">Semantic search across all your indexed documents</p>
@@ -1834,6 +2074,7 @@
 
       </div>
     </main>
+    </div><!-- /app-shell -->
 
     <!-- ── Hotkey capture modal ─────────────────────────────────────────────── -->
     <div id="hotkey-modal" class="modal-overlay" role="dialog" aria-modal="true">
@@ -3534,6 +3775,378 @@
       chatInput.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
       });
+
+      // ── Ask: Chiedi alla libreria ────────────────────────────────────────
+      const askForm = document.getElementById('ask-form');
+      const askInput = document.getElementById('ask-input');
+      const askLog = document.getElementById('ask-log');
+      const askTrace = document.getElementById('ask-trace');
+      let askBusy = false;
+      let askSources = [];
+
+      function waveAvatar(state) {
+        return `<div class="ask-avatar ${state}" aria-hidden="true">
+          <svg class="wave-mark" viewBox="0 0 64 64" fill="none">
+            <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+            <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+            <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+          </svg>
+        </div>`;
+      }
+
+      function askStatusRow(state, line, sub) {
+        return `<div class="ask-status">${waveAvatar(state)}
+          <div><div class="ask-status-line">${escHtml(line)}<span class="ask-dots"><i></i><i></i><i></i></span></div>
+          <div class="ask-status-sub">${escHtml(sub || '')}</div></div>
+        </div>`;
+      }
+
+      function sourceCard(src) {
+        const loc = src.kind === 'note' ? 'nota' :
+          (src.page ? `pag. ${src.page}` :
+           (src.line_start != null ? `righe ${src.line_start}+` :
+            (src.start_sec != null ? `⏱ ${Math.floor(src.start_sec / 60)}:${String(Math.floor(src.start_sec % 60)).padStart(2, '0')}` : '')));
+        return `<button class="ask-source" type="button" data-src-index="${src.index}">
+          <div class="src-top">${src.kind === 'note' ? '<span class="src-note">NOTA</span>' : ''}<span>${(src.score ?? 0).toFixed ? '' : ''}</span></div>
+          <div class="src-name">${escHtml(src.title || src.path)}</div>
+          <div class="src-meta">${escHtml(loc)}</div>
+          <div class="src-snip">${escHtml((src.snippet || '').slice(0, 160))}</div>
+        </button>`;
+      }
+
+      function renderAskSources(container, sources) {
+        if (!sources || !sources.length) return;
+        container.innerHTML += `<div class="ask-sources">${sources.map(sourceCard).join('')}</div>`;
+        container.querySelectorAll('.ask-source').forEach(el => {
+          el.addEventListener('click', () => {
+            const idx = parseInt(el.dataset.srcIndex, 10);
+            const src = (window._lastAskSources || []).find(s => s.index === idx);
+            if (src) openPreview(src.document_id, src.note_id != null ? -1 : 0, src);
+          });
+        });
+      }
+
+      function citeChips(answer) {
+        return String(answer).replace(/\[(\d+)\]/g, (m, n) =>
+          `<span class="ask-cite" data-cite="${n}">${n}</span>`);
+      }
+
+      function wireCites(container) {
+        container.querySelectorAll('.ask-cite').forEach(el => {
+          el.addEventListener('click', () => {
+            const n = parseInt(el.dataset.cite, 10);
+            const src = (window._lastAskSources || []).find(s => s.index === n);
+            if (src) openPreview(src.document_id, src.note_id != null ? -1 : 0, src);
+          });
+        });
+      }
+
+      async function askSubmit(e) {
+        e.preventDefault();
+        const question = askInput.value.trim();
+        if (!question || askBusy) return;
+        askBusy = true;
+        askTrace.textContent = '';
+        askLog.insertAdjacentHTML('beforeend',
+          `<div class="ask-question">${escHtml(question)}</div>`);
+        const statusId = 'ask-status-' + Date.now();
+        askLog.insertAdjacentHTML('beforeend',
+          `<div id="${statusId}">${askStatusRow('searching', 'Sto cercando nella libreria…', 'retrieval ibrido')}</div>`);
+        const statusEl = document.getElementById(statusId);
+        askInput.value = '';
+        askInput.disabled = true;
+
+        try {
+          const res = await fetch(`${apiBase}/rag/ask/stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question }),
+          });
+          if (!res.ok || !res.body) {
+            const detail = await res.json().catch(() => ({}));
+            throw new Error(detail.detail || `HTTP ${res.status}`);
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let answerEl = null;
+          let answerText = '';
+          let done = false;
+
+          const handleEvent = (ev) => {
+            if (done) return;
+            if (ev.type === 'status') {
+              if (ev.state === 'reading') {
+                statusEl.innerHTML = askStatusRow('reading', 'Sto leggendo i passaggi…', 'contesto numerato per le citazioni');
+              } else if (ev.state === 'writing') {
+                statusEl.innerHTML = askStatusRow('writing', 'Sto scrivendo la risposta…', 'Qwen locale');
+              }
+            } else if (ev.type === 'sources') {
+              window._lastAskSources = ev.sources || [];
+              statusEl.innerHTML = askStatusRow('reading', 'Sto leggendo i passaggi…',
+                `${ev.sources.length} fonte/i · ${ev.confident ? 'pertinenza ok' : 'pertinenza bassa'}`);
+              renderAskSources(statusEl, ev.sources);
+            } else if (ev.type === 'token') {
+              if (!answerEl) {
+                statusEl.remove();
+                const wrapId = 'ask-answer-' + Date.now();
+                askLog.insertAdjacentHTML('beforeend',
+                  `<div id="${wrapId}" class="ask-answer">
+                     <div class="ask-answer-head">${waveAvatar('writing')} DocFinder <span class="ask-meta"></span></div>
+                     <p class="ask-answer-text" id="${wrapId}-text"></p>
+                   </div>`);
+                answerEl = document.getElementById(wrapId + '-text');
+              }
+              answerText += ev.text;
+              answerEl.innerHTML = citeChips(answerText);
+              askLog.scrollTop = askLog.scrollHeight;
+            } else if (ev.type === 'done') {
+              done = true;
+              if (answerEl) {
+                answerText = ev.answer;
+                answerEl.innerHTML = citeChips(answerText);
+                wireCites(answerEl);
+              } else {
+                statusEl.innerHTML = `<div class="ask-answer">
+                  <div class="ask-answer-head">${waveAvatar('idle')} DocFinder</div>
+                  <p class="ask-answer-text">${citeChips(escHtml(ev.answer))}</p>
+                </div>`;
+              }
+              window._lastAskSources = ev.sources || [];
+              renderAskSources(answerEl || statusEl, ev.sources);
+              wireCites(answerEl || statusEl);
+              askTrace.textContent = `${ev.candidates} candidati · ${ev.sources.length} fonti` +
+                (ev.confident ? '' : ' · pertinenza bassa');
+            } else if (ev.type === 'error') {
+              done = true;
+              statusEl.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(ev.detail)}</div>`;
+            }
+          };
+
+          while (true) {
+            const { value, done: rdone } = await reader.read();
+            if (rdone) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split('\n\n');
+            buffer = parts.pop();
+            for (const part of parts) {
+              const line = part.split('\n').find(l => l.startsWith('data: '));
+              if (!line) continue;
+              try { handleEvent(JSON.parse(line.slice(6))); } catch (_) {}
+            }
+          }
+        } catch (err) {
+          statusEl.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(err.message)}</div>`;
+        } finally {
+          askBusy = false;
+          askInput.disabled = false;
+          askInput.focus();
+        }
+      }
+      askForm.addEventListener('submit', askSubmit);
+
+      // ── Preview drawer ──────────────────────────────────────────────────
+      const drawer = document.getElementById('preview-drawer');
+      const drawerBody = document.getElementById('preview-body');
+      const drawerTitle = document.getElementById('preview-title');
+      let drawerDocId = null;
+      let drawerPath = null;
+
+      function closePreview() {
+        drawer.classList.remove('open');
+        drawer.setAttribute('aria-hidden', 'true');
+      }
+      document.getElementById('preview-close').addEventListener('click', closePreview);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closePreview(); });
+      document.getElementById('preview-open-file').addEventListener('click', () => {
+        if (drawerPath) openDocument(drawerPath);
+      });
+      document.getElementById('preview-reveal').addEventListener('click', () => {
+        if (drawerPath) openDocument(drawerPath, { reveal: true });
+      });
+
+      function previewNotesHtml(docId) {
+        return `<div id="preview-notes" data-doc="${docId}"></div>`;
+      }
+
+      async function loadPreviewNotes(docId) {
+        const holder = document.getElementById('preview-notes');
+        if (!holder) return;
+        try {
+          const res = await fetch(`${apiBase}/documents/${docId}/notes`);
+          const data = await res.json();
+          const notes = (data && data.notes) || [];
+          const cards = notes.map(n => `
+            <div class="postit" data-note-id="${n.id}">
+              <div class="postit-head">
+                <span class="postit-label">NOTA</span>
+                <span class="postit-source">${n.source === 'ai' ? 'AI' : 'Tu'}</span>
+                <button class="postit-ai" type="button" title="Genera con AI">✦</button>
+              </div>
+              <div class="postit-text">${escHtml(n.text)}</div>
+              <div class="postit-actions">
+                <button type="button" data-act="edit">Modifica</button>
+                <button type="button" data-act="del">Elimina</button>
+              </div>
+            </div>`).join('');
+          holder.innerHTML = cards + `
+            <button class="btn btn-secondary btn-sm" type="button" id="note-add">＋ Nota</button>`;
+          holder.querySelectorAll('.postit').forEach(card => {
+            const noteId = card.dataset.noteId;
+            card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+              await fetch(`${apiBase}/notes/${noteId}`, { method: 'DELETE' });
+              loadPreviewNotes(docId);
+            });
+            card.querySelector('[data-act="edit"]').addEventListener('click', () => {
+              const textEl = card.querySelector('.postit-text');
+              const old = textEl.textContent;
+              card.querySelector('.postit-head').insertAdjacentHTML('afterend',
+                `<textarea class="note-edit">${escHtml(old)}</textarea>`);
+              textEl.style.display = 'none';
+              card.querySelector('[data-act="edit"]').textContent = 'Salva';
+              card.querySelector('[data-act="edit"]').onclick = async () => {
+                const val = card.querySelector('textarea.note-edit').value.trim();
+                if (val) {
+                  await fetch(`${apiBase}/notes/${noteId}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: val }),
+                  });
+                  loadPreviewNotes(docId);
+                }
+              };
+            });
+            card.querySelector('.postit-ai').addEventListener('click', () => noteGenerate(docId, card));
+          });
+          const addBtn = document.getElementById('note-add');
+          if (addBtn) addBtn.addEventListener('click', () => noteEditor(docId));
+        } catch (_) { holder.innerHTML = ''; }
+      }
+
+      async function noteEditor(docId, presetText) {
+        const holder = document.getElementById('preview-notes');
+        holder.insertAdjacentHTML('afterbegin', `
+          <div class="postit" id="note-draft">
+            <div class="postit-head"><span class="postit-label">NOTA</span><span class="postit-source">Nuova</span></div>
+            <textarea class="note-edit">${escHtml(presetText || '')}</textarea>
+            <div class="postit-actions">
+              <button type="button" data-act="save">Salva</button>
+              <button type="button" data-act="cancel">Annulla</button>
+            </div>
+          </div>`);
+        const draft = document.getElementById('note-draft');
+        draft.querySelector('[data-act="cancel"]').addEventListener('click', () => draft.remove());
+        draft.querySelector('[data-act="save"]').addEventListener('click', async () => {
+          const val = draft.querySelector('textarea').value.trim();
+          if (!val) return;
+          const res = await fetch(`${apiBase}/documents/${docId}/notes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: val, source: 'manual' }),
+          });
+          if (res.ok) { draft.remove(); loadPreviewNotes(docId); }
+        });
+        draft.querySelector('textarea').focus();
+      }
+
+      async function noteGenerate(docId, card) {
+        const prompt = card ? window.prompt('Cosa vuoi ricordare di questo documento?') : null;
+        if (prompt === null) return;
+        if (card) card.remove();
+        noteEditor(docId, '…');
+        const draft = document.getElementById('note-draft');
+        const ta = draft.querySelector('textarea');
+        ta.value = '';
+        ta.placeholder = 'Sto scrivendo la nota…';
+        try {
+          const res = await fetch(`${apiBase}/notes/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document_id: docId, prompt: prompt || 'Perché è importante?' }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'generation failed');
+          ta.value = data.draft;
+          ta.placeholder = '';
+        } catch (err) {
+          ta.value = '';
+          ta.placeholder = '⚠ ' + err.message;
+        }
+      }
+
+      async function openPreview(docId, chunkIndex, src) {
+        drawerDocId = docId;
+        drawerTitle.textContent = (src && (src.title || src.path)) || 'Anteprima';
+        drawerBody.innerHTML = '<div class="ask-status">…carico anteprima</div>';
+        drawer.classList.add('open');
+        drawer.setAttribute('aria-hidden', 'false');
+        try {
+          const res = await fetch(`${apiBase}/preview/${docId}/${chunkIndex}`);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'preview failed');
+          drawerPath = data.path;
+          let html = '';
+          if (data.kind === 'pdf' && data.image) {
+            const hls = (data.highlights || []).map(h =>
+              `<div class="preview-hl" style="left:${h[0]*100}%;top:${h[1]*100}%;width:${h[2]*100}%;height:${h[3]*100}%"></div>`
+            ).join('');
+            html += `<div class="preview-page"><img src="${data.image}" alt="pag. ${data.page}">${hls}</div>
+              <div class="ask-trace">Pag. ${data.page} di ${data.total_pages}</div>`;
+          } else if (data.kind === 'text') {
+            const lines = (data.text || '').split('\n').map(escHtml).join('\n');
+            html += `<div class="preview-text">${lines}</div>
+              <div class="ask-trace">Righe ${data.lines.start}–${data.lines.end}</div>`;
+          } else if (data.kind === 'image') {
+            html += `<img class="preview-media" src="${apiBase}/preview/media/${docId}" alt="">`;
+          } else if (data.kind === 'audio' || data.kind === 'video') {
+            const tag = data.kind === 'audio' ? 'audio' : 'video';
+            html += `<${tag} class="preview-media" controls ${data.timestamp ? `src="${apiBase}/preview/media/${docId}#t=${Math.floor(data.timestamp)}"` : `src="${apiBase}/preview/media/${docId}"`}></${tag}>`;
+          } else {
+            html += `<div class="preview-text">${escHtml(data.text || '')}</div>`;
+          }
+          html += previewNotesHtml(docId);
+          drawerBody.innerHTML = html;
+          loadPreviewNotes(docId);
+        } catch (err) {
+          drawerBody.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(err.message)}</div>`;
+        }
+      }
+
+      // ── Sidebar: collections + sync status ───────────────────────────────
+      async function loadSidebarCollections() {
+        try {
+          const res = await fetch(`${apiBase}/collections`);
+          const data = await res.json();
+          const list = document.getElementById('sidebar-collections');
+          const cols = (data && data.collections) || [];
+          list.innerHTML = cols.map(c =>
+            `<div class="sidebar-collection" data-id="${c.id}">
+               <span>${escHtml(c.name)}</span><span class="count">${c.document_count}</span>
+             </div>`).join('') ||
+            '<div class="ask-trace">Nessuna collezione</div>';
+          list.querySelectorAll('.sidebar-collection').forEach(el => {
+            el.addEventListener('click', () => {
+              document.querySelector('[data-tab="documents"]').click();
+            });
+          });
+        } catch (_) {}
+      }
+
+      async function loadSyncStatus() {
+        try {
+          const res = await fetch(`${apiBase}/sync/status`);
+          const data = await res.json();
+          const el = document.getElementById('sync-status-text');
+          const folders = (data.watched_folders || []).length;
+          el.textContent = folders
+            ? `${folders} cartella/e · ${data.pending} in coda`
+            : 'Indice locale';
+        } catch (_) {}
+      }
+
+      loadSidebarCollections();
+      loadSyncStatus();
+      setInterval(loadSyncStatus, 5000);
 
       // ── Spotlight overlay ─────────────────────────────────────────────────
       (function () {
