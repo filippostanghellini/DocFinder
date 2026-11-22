@@ -9,6 +9,14 @@ import numpy as np
 from docfinder.index.reranker import Reranker, _sigmoid
 
 
+class TestRerankerDefaults:
+    """Default model selection."""
+
+    def test_default_reranker_is_multilingual(self) -> None:
+        assert Reranker.DEFAULT_MODEL == "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+        assert "mmarco" in Reranker().model_name
+
+
 class TestReranker:
     """Test Reranker class."""
 
@@ -117,9 +125,9 @@ class TestReranker:
         assert pairs == [("my query", "first document"), ("my query", "second document")]
 
     def test_default_model_name(self) -> None:
-        """Should use the default model name."""
+        """Should use the default (multilingual) model name."""
         reranker = Reranker()
-        assert reranker.model_name == "cross-encoder/ms-marco-MiniLM-L-2-v2"
+        assert reranker.model_name == "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 
     def test_custom_model_name(self) -> None:
         """Should accept a custom model name."""
