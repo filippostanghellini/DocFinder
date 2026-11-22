@@ -23,8 +23,13 @@
 
 ## Features
 
-- **Semantic search** - find documents by meaning, not just keywords (PDF, DOCX, PPTX, ODT, HTML, EPUB + others)
-- **AI chat** - ask questions about any document and get precise answers, powered by local Qwen3.5 models (automatically selects the best model for your hardware)
+- **Ask your library (AI chat with citations)** - one question across every indexed document, answered locally with numbered citations that open the exact page, lines or timestamp in the preview drawer; streaming token by token
+- **In-app preview** - the cited passage rendered in place: highlighted PDF page, code window, image, or media at the timestamp — no context switch
+- **Watched folders stay in sync** - folders you watch are kept up to date while the app is open, with offline changes caught up at the next launch
+- **Semantic search** - find documents by meaning, not just keywords (PDF, DOCX, PPTX, ODT, HTML, EPUB + others), with a multilingual cross-encoder reranking the best passages
+- **Collections, favorites & saved searches** - organize a growing library your way; notes (post-its) attach reminders to documents and are searchable too
+- **AI-drafted notes** - ask the local model why a document matters, edit the draft, save it as a post-it
+- **Local OCR for scans** - scanned PDFs and screenshots become searchable and citable text, fully offline
 - **Bring your own models (Ollama)** - connect to a local or remote Ollama server and pick any embedding or chat model it serves
 - **100% privacy mode** - per-indexing-run checkbox: files marked private never leave your machine (local embedder required, remote LLMs blocked for chat)
 - **100% local** - your files never leave your machine
