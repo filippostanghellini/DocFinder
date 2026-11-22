@@ -33,6 +33,8 @@ dependencies = [
     "olefile>=0.46",  # Legacy binary Office formats (.doc, .ppt)
     "psutil>=5.9.0",  # For accurate memory detection on all platforms
     "watchdog>=4.0",  # Watched-folder sync (FSEvents/inotify/ReadDirectoryChangesW)
+    "rapidocr-onnxruntime>=1.3.0",  # Local OCR for scanned PDFs and images
+    "opencv-python-headless>=4.8.0",  # Required by RapidOCR; headless for packaged apps
 ]
 
 [project.optional-dependencies]

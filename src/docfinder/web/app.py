@@ -38,7 +38,7 @@ from docfinder.index.jobs import IndexJobQueue, run_index_event
 from docfinder.index.reranker import Reranker
 from docfinder.index.search import Searcher, SearchResult
 from docfinder.index.storage import SQLiteVectorStore
-from docfinder.index.watcher import FolderWatcher, reconcile
+from docfinder.index.watcher import FolderWatcher, WatchEvent, reconcile
 from docfinder.ollama import (
     OllamaEmbedder,
     OllamaError,
@@ -2054,6 +2054,70 @@ async def get_index_status(job_id: str) -> dict[str, Any]:
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
+
+
+@app.post("/index/reprocess-scanned")
+async def reprocess_scanned(db: Path | None = None) -> dict[str, Any]:
+    """Re-index documents that have scanned pages without OCR text."""
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    store = SQLiteVectorStore(resolved_db, dimension=0)
+    try:
+        rows = store.connection.execute(
+            """
+            SELECT DISTINCT d.path AS path
+            FROM documents d
+            JOIN chunks c ON c.document_id = d.id
+            WHERE c.metadata LIKE '%pdf_page_image%'
+              AND (c.metadata NOT LIKE '%"ocr"%' OR c.metadata IS NULL)
+            """
+        ).fetchall()
+        paths = [r["path"] for r in rows if Path(r["path"]).is_file()]
+    finally:
+        store.close()
+
+    if not paths:
+        return {"status": "ok", "job_id": None, "queued": 0}
+
+    job_id = str(uuid.uuid4())
+    job: dict[str, Any] = {
+        "id": job_id,
+        "status": "running",
+        "processed": 0,
+        "total": len(paths),
+        "current_file": "",
+        "stats": None,
+        "error": None,
+    }
+    _index_jobs[job_id] = job
+
+    async def _run() -> None:
+        try:
+            embedder = _get_embedder()
+            job_store = SQLiteVectorStore(resolved_db, dimension=embedder.dimension)
+            try:
+                for path in paths:
+                    with _EMBED_LOCK:
+                        run_index_event(
+                            WatchEvent(path=path, kind="changed"),
+                            store=job_store,
+                            embedder=embedder,
+                            force=True,
+                        )
+                    job["processed"] += 1
+                    job["current_file"] = path
+            finally:
+                job_store.close()
+            job["status"] = "complete"
+        except Exception as exc:
+            LOGGER.exception("Reprocess-scanned job %s failed: %s", job_id, exc)
+            job["status"] = "error"
+            job["error"] = str(exc)
+
+    asyncio.create_task(_run())
+    return {"status": "ok", "job_id": job_id, "queued": len(paths)}
 
 
 @app.get("/system/info")

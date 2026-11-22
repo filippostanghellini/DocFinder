@@ -44,6 +44,7 @@ _DEFAULTS: dict = {
     "llm_backend": "local",  # "local" | "ollama"
     "llm_model": "",
     "watched_folders": [],  # folders kept in sync while the app is open
+    "ocr_enabled": True,  # OCR scanned PDF pages and images at index time
 }
 
 VALID_MODALITIES: tuple[str, ...] = ("text", "image", "audio")
