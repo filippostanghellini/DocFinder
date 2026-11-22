@@ -216,3 +216,28 @@ class LocalLLM:
             temperature=temperature,
         )
         return output["choices"][0]["message"]["content"].strip()
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 1024,
+        temperature: float = 0.2,
+        on_token=None,
+    ) -> str:
+        """Streaming chat completion: calls ``on_token`` per delta, returns full text."""
+        output = self._llm.create_chat_completion(
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            stream=True,
+        )
+        parts: list[str] = []
+        for chunk in output:
+            delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+            token = delta.get("content")
+            if token:
+                parts.append(token)
+                if on_token:
+                    on_token(token)
+        return "".join(parts).strip()

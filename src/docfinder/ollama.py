@@ -54,6 +54,43 @@ def _request(
         raise OllamaError(f"Invalid response from Ollama: {exc}") from exc
 
 
+def _stream_request(
+    base_url: str,
+    path: str,
+    payload: dict | None = None,
+    *,
+    api_key: str = "",
+    timeout: int = 60,
+):
+    """Yield parsed JSON objects from a streaming (newline-delimited) response."""
+    req = urllib.request.Request(
+        base_url.rstrip("/") + path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={
+            "Content-Type": "application/json",
+            **({"Authorization": f"Bearer {api_key}"} if api_key else {}),
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for line in resp:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    yield json.loads(line.decode())
+                except json.JSONDecodeError:
+                    continue
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode()).get("error", str(exc))
+        except Exception:
+            detail = str(exc)
+        raise OllamaError(f"Ollama HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise OllamaError(f"Ollama server unreachable at {base_url}: {exc}") from exc
+
+
 def list_ollama_models(base_url: str, *, api_key: str = "", timeout: int = 5) -> list[dict]:
     """Return models installed on the Ollama server: [{"name", "size_bytes"}]."""
     data = _request(base_url, "/api/tags", api_key=api_key, timeout=timeout)
@@ -135,3 +172,32 @@ class OllamaLLM:
             timeout=self._timeout,
         )
         return (data.get("message") or {}).get("content", "").strip()
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 1024,
+        temperature: float = 0.2,
+        on_token=None,
+    ) -> str:
+        """Streaming chat over /api/chat: ``on_token`` per delta, returns full text."""
+        parts: list[str] = []
+        for chunk in _stream_request(
+            self.base_url,
+            "/api/chat",
+            {
+                "model": self.model_name,
+                "messages": messages,
+                "stream": True,
+                "options": {"temperature": temperature, "num_predict": max_tokens},
+            },
+            api_key=self._api_key,
+            timeout=self._timeout,
+        ):
+            token = (chunk.get("message") or {}).get("content")
+            if token:
+                parts.append(token)
+                if on_token:
+                    on_token(token)
+        return "".join(parts).strip()

@@ -719,3 +719,36 @@ class TestRagAnswer:
             engine.llm.chat.assert_not_called()
         finally:
             store.close()
+
+
+class TestLocalLLMChatStream:
+    """Token streaming against a fake llama_cpp."""
+
+    def test_chat_stream_emits_tokens(self, monkeypatch) -> None:
+        import sys as _sys
+        import types as _types
+
+        chunks = [
+            {"choices": [{"delta": {"content": "ci"}}]},
+            {"choices": [{"delta": {"content": "ao"}}]},
+            {"choices": [{"delta": {}}], "done": True},
+        ]
+
+        fake_llama = MagicMock()
+        fake_llama.create_chat_completion.return_value = iter(chunks)
+        fake_module = _types.ModuleType("llama_cpp")
+        fake_module.Llama = MagicMock(return_value=fake_llama)
+        monkeypatch.setitem(_sys.modules, "llama_cpp", fake_module)
+
+        from docfinder.rag.llm import LocalLLM
+
+        llm = LocalLLM(Path("/fake/model.gguf"), n_ctx=512, n_gpu_layers=0)
+        tokens: list[str] = []
+        text = llm.chat_stream(
+            [{"role": "user", "content": "ciao"}], on_token=tokens.append
+        )
+
+        assert tokens == ["ci", "ao"]
+        assert text == "ciao"
+        call = fake_llama.create_chat_completion.call_args
+        assert call[1]["stream"] is True

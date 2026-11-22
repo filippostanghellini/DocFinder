@@ -177,3 +177,28 @@ class TestIsLocalUrl:
 
         assert is_local_url("not a url") is False  # urlsplit("") → no hostname
         assert is_local_url("") is False
+
+
+class TestOllamaChatStream:
+    """Token streaming over /api/chat."""
+
+    @patch("docfinder.ollama._stream_request", create=True)
+    def test_chat_stream_parses_lines(self, mock_stream: MagicMock) -> None:
+        chunks = [
+            {"message": {"content": "ci"}},
+            {"message": {"content": "ao"}},
+            {"done": True},
+        ]
+        mock_stream.return_value = iter(chunks)
+
+        llm = OllamaLLM("http://localhost:11434", "qwen")
+        tokens: list[str] = []
+        text = llm.chat_stream(
+            [{"role": "user", "content": "ciao"}],
+            on_token=tokens.append,
+        )
+
+        assert tokens == ["ci", "ao"]
+        assert text == "ciao"
+        payload = mock_stream.call_args[0][2]
+        assert payload["stream"] is True
