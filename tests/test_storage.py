@@ -1006,3 +1006,115 @@ class TestPrivacyFlag:
             assert store.list_documents()[0]["privacy"] is False
         finally:
             store.close()
+
+
+_LEGACY_2_4_SCHEMA = """
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    title TEXT,
+    sha256 TEXT NOT NULL,
+    mtime REAL NOT NULL,
+    size INTEGER NOT NULL,
+    privacy INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE chunks (
+    id INTEGER PRIMARY KEY,
+    document_id INTEGER NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    metadata TEXT,
+    embedding BLOB NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
+);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+class TestSchemaV3:
+    """Schema v3: org tables, favorite column, update-in-place reindex."""
+
+    def test_schema_v3_org_tables_and_favorite(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            cols = {r[1] for r in store.connection.execute("PRAGMA table_info(documents)")}
+            assert "favorite" in cols
+            for table in (
+                "collections",
+                "document_collections",
+                "saved_searches",
+                "document_notes",
+            ):
+                found = store.connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                ).fetchone()
+                assert found, f"missing table {table}"
+        finally:
+            store.close()
+
+    def test_migration_from_2_4_preserves_documents(self, tmp_path):
+        db_path = tmp_path / "legacy.db"
+        conn = sqlite3.connect(db_path)
+        conn.executescript(_LEGACY_2_4_SCHEMA)
+        conn.execute(
+            "INSERT INTO documents(path, title, sha256, mtime, size) VALUES (?, ?, ?, ?, ?)",
+            ("/tmp/a.pdf", "A", "s1", 1.0, 10),
+        )
+        blob = sqlite3.Binary(np.zeros(4, dtype="float32").tobytes())
+        conn.execute(
+            "INSERT INTO chunks(document_id, chunk_index, text, embedding) VALUES (?,?,?,?)",
+            (1, 0, "hello", blob),
+        )
+        conn.commit()
+        conn.close()
+
+        store = SQLiteVectorStore(db_path, dimension=4)
+        try:
+            rows = store.connection.execute("SELECT path FROM documents").fetchall()
+            assert rows and rows[0]["path"] == "/tmp/a.pdf"
+            chunks = store.connection.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()
+            assert chunks["n"] == 1
+            cols = {r[1] for r in store.connection.execute("PRAGMA table_info(documents)")}
+            assert "favorite" in cols
+        finally:
+            store.close()
+
+    def test_init_document_update_in_place_keeps_id(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/a.pdf"), title="A", sha256="s1", mtime=1.0, size=10
+            )
+            old_id, status = store.init_document(doc)
+            assert status == "inserted"
+            doc_b = DocumentMetadata(
+                path=Path("/tmp/b.pdf"), title="B", sha256="sb", mtime=1.0, size=10
+            )
+            assert store.init_document(doc_b)[0] > old_id
+
+            doc2 = DocumentMetadata(
+                path=Path("/tmp/a.pdf"), title="A", sha256="s2", mtime=2.0, size=11
+            )
+            new_id, status2 = store.init_document(doc2)
+            assert (new_id, status2) == (old_id, "updated")
+        finally:
+            store.close()
+
+    def test_init_document_force_bypasses_sha_skip(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/a.pdf"), title="A", sha256="s1", mtime=1.0, size=10
+            )
+            first_id, _ = store.init_document(doc)
+            skipped_id, status = store.init_document(doc)
+            assert (skipped_id, status) == (-1, "skipped")
+
+            forced_id, forced_status = store.init_document(doc, force=True)
+            assert (forced_id, forced_status) == (first_id, "updated")
+        finally:
+            store.close()

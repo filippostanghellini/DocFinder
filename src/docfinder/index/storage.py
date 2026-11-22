@@ -105,6 +105,7 @@ class SQLiteVectorStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._conn.execute("PRAGMA foreign_keys=ON;")
         self._ensure_schema()
 
     @property
@@ -135,11 +136,66 @@ class SQLiteVectorStore:
                     mtime REAL NOT NULL,
                     size INTEGER NOT NULL,
                     privacy INTEGER NOT NULL DEFAULT 0,
+                    favorite INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS collections (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS document_collections (
+                    document_id INTEGER NOT NULL,
+                    collection_id INTEGER NOT NULL,
+                    PRIMARY KEY (document_id, collection_id),
+                    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE,
+                    FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS saved_searches (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    folders TEXT,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS document_notes (
+                    id INTEGER PRIMARY KEY,
+                    document_id INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    prompt TEXT,
+                    embedding BLOB,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
+                )
+                """
+            )
+            # Legacy 2.4.0 databases predate the favorite column: add it in place.
+            doc_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()
+            }
+            if "favorite" not in doc_cols:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0"
+                )
             conn.execute(
                 """
                 CREATE TRIGGER IF NOT EXISTS documents_updated
@@ -269,13 +325,15 @@ class SQLiteVectorStore:
         return normalized
 
     def init_document(
-        self, document: DocumentMetadata, *, privacy: bool = False
+        self, document: DocumentMetadata, *, privacy: bool = False, force: bool = False
     ) -> tuple[int, str]:
         """Initialize a document for insertion.
 
         Returns:
             (doc_id, status) where status is 'inserted', 'updated', or 'skipped'.
-            If skipped, doc_id is -1.
+            If skipped, doc_id is -1. On content change the existing row is
+            updated in place (same id) so notes and collection memberships
+            survive a re-index; ``force`` bypasses the unchanged-hash skip.
         """
         # Note: This should be called within a transaction
         conn = self._conn
@@ -285,14 +343,27 @@ class SQLiteVectorStore:
             (self._normalize_path(document.path),),
         ).fetchone()
 
-        if existing and existing["sha256"] == document.sha256:
+        if existing and existing["sha256"] == document.sha256 and not force:
             if privacy and not existing["privacy"]:
                 conn.execute("UPDATE documents SET privacy = 1 WHERE id = ?", (existing["id"],))
             return -1, "skipped"
 
         if existing:
+            # shortcut: <notes/collections keyed by document_id survive reindex>, <upgrade: none, the id is the key>
+            conn.execute(
+                "UPDATE documents SET path = ?, title = ?, sha256 = ?, mtime = ?, size = ? "
+                "WHERE id = ?",
+                (
+                    str(document.path),
+                    document.title,
+                    document.sha256,
+                    document.mtime,
+                    document.size,
+                    existing["id"],
+                ),
+            )
             conn.execute("DELETE FROM chunks WHERE document_id = ?", (existing["id"],))
-            conn.execute("DELETE FROM documents WHERE id = ?", (existing["id"],))
+            return existing["id"], "updated"
 
         doc_id = conn.execute(
             """
@@ -309,7 +380,7 @@ class SQLiteVectorStore:
             ),
         ).lastrowid
 
-        return doc_id, "updated" if existing else "inserted"
+        return doc_id, "inserted"
 
     def insert_chunks(
         self, doc_id: int, chunks: Sequence[ChunkRecord], embeddings: np.ndarray
