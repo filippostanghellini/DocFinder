@@ -45,6 +45,7 @@ _DEFAULTS: dict = {
     "llm_model": "",
     "watched_folders": [],  # folders kept in sync while the app is open
     "ocr_enabled": True,  # OCR scanned PDF pages and images at index time
+    "theme": "system",  # "system" | "light" | "dark"
 }
 
 VALID_MODALITIES: tuple[str, ...] = ("text", "image", "audio")

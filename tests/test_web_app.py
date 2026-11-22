@@ -160,7 +160,9 @@ class TestSearchEndpoint:
         # Test with top_k > 50
         response = client.post("/search", json={"query": "test", "db": str(db_path), "top_k": 100})
         assert response.status_code == 200
-        mock_searcher.search.assert_called_with("test", top_k=50, folders=None)
+        mock_searcher.search.assert_called_with(
+            "test", top_k=50, folders=None, collection_ids=None, favorite=None, include_notes=False
+        )
 
     @patch("docfinder.web.app.EmbeddingModel")
     @patch("docfinder.web.app.SQLiteVectorStore")
@@ -195,7 +197,14 @@ class TestSearchEndpoint:
             json={"query": "test", "db": str(db_path), "top_k": 10, "folders": folders},
         )
         assert response.status_code == 200
-        mock_searcher.search.assert_called_with("test", top_k=10, folders=folders)
+        mock_searcher.search.assert_called_with(
+            "test",
+            top_k=10,
+            folders=folders,
+            collection_ids=None,
+            favorite=None,
+            include_notes=False,
+        )
 
     @patch("docfinder.web.app.EmbeddingModel")
     @patch("docfinder.web.app.SQLiteVectorStore")
@@ -1241,3 +1250,28 @@ class TestRebuildUserData:
             assert fav["favorite"] == 1
         finally:
             conn.close()
+
+
+class TestDocumentsPayloadV3:
+    def test_documents_include_collections_notes_and_favorite(self, tmp_path):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        db_path = tmp_path / "docs.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        doc = DocumentMetadata(path=tmp_path / "a.pdf", title="A", sha256="sa", mtime=1.0, size=1)
+        chunks = [ChunkRecord(document_path=doc.path, index=0, text="x", metadata={"title": "A"})]
+        store.upsert_document(doc, chunks, np.zeros((1, 4), dtype="float32"))
+        doc_id = store.connection.execute("SELECT id FROM documents").fetchone()["id"]
+        cid = store.add_collection("Contratti")
+        with store.transaction():
+            store.set_document_collections(doc_id, [cid])
+            store.set_favorite(doc_id, True)
+            store.add_note(doc_id, "nota", embedding=b"\x00" * 16)
+        store.close()
+
+        resp = client.get("/documents", params={"db": str(db_path)})
+        assert resp.status_code == 200
+        documents = resp.json()["documents"]
+        assert documents[0]["favorite"] is True
+        assert documents[0]["note_count"] == 1
+        assert [c["name"] for c in documents[0]["collections"]] == ["Contratti"]

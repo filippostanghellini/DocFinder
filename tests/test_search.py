@@ -405,3 +405,30 @@ class TestNoteScope:
             assert hits == []
         finally:
             store.close()
+
+
+class TestResultDocumentId:
+    def test_search_result_carries_document_id(self, tmp_path):
+        from docfinder.index.search import Searcher
+        from docfinder.index.storage import SQLiteVectorStore
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        store = SQLiteVectorStore(tmp_path / "ids.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/ids.pdf"), title="Ids", sha256="s", mtime=1.0, size=1
+            )
+            chunks = [
+                ChunkRecord(
+                    document_path=doc.path, index=0, text="testo", metadata={"title": "Ids"}
+                )
+            ]
+            doc_id, _ = store.init_document(doc)
+            store.insert_chunks(doc_id, chunks, np.asarray([[1, 0, 0, 0]], dtype="float32"))
+
+            embedder = MagicMock()
+            embedder.embed_query.return_value = np.asarray([1.0, 0, 0, 0])
+            results = Searcher(embedder, store).search("testo")
+            assert results[0].document_id == doc_id
+        finally:
+            store.close()

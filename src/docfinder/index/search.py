@@ -22,6 +22,7 @@ class SearchResult:
     metadata: dict
     kind: str = "chunk"
     note_id: int | None = None
+    document_id: int | None = None
 
 
 class Searcher:
@@ -87,6 +88,7 @@ class Searcher:
                     "score": float(row["score"]),
                     "text": row["text"],
                     "metadata": row.get("metadata"),
+                    "document_id": row.get("document_id"),
                 }
             )
 
@@ -107,6 +109,7 @@ class Searcher:
                             "score": float(note["score"]),
                             "text": note["text"],
                             "metadata": json.dumps({"kind": "note", "note_id": note["note_id"]}),
+                            "document_id": note["document_id"],
                         }
                     )
             except (TypeError, AttributeError):
@@ -135,6 +138,7 @@ class Searcher:
                     metadata=metadata,
                     kind="note" if is_note else "chunk",
                     note_id=metadata.get("note_id") if is_note else None,
+                    document_id=r.get("document_id"),
                 )
             )
         return results

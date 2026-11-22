@@ -445,7 +445,9 @@ async def collections_assign(collection_id: int, payload: CollectionDocsPayload)
 
 
 @app.delete("/collections/{collection_id}/documents/{document_id}")
-async def collections_unassign(collection_id: int, document_id: int, db: Path | None) -> dict:
+async def collections_unassign(
+    collection_id: int, document_id: int, db: Path | None = None
+) -> dict:
     store = _open_org_store(db)
     try:
         with store.transaction():
@@ -654,6 +656,9 @@ class SearchPayload(BaseModel):
     db: Path | None = None
     top_k: int = 10
     folders: List[str] = []
+    collection_ids: List[int] = []
+    favorite: bool | None = None
+    include_notes: bool = False
 
 
 class OpenRequest(BaseModel):
@@ -699,6 +704,7 @@ class SettingsPayload(BaseModel):
     ollama_api_key: str | None = None
     llm_backend: str | None = None
     llm_model: str | None = None
+    theme: str | None = None
 
 
 class OllamaModelsPayload(BaseModel):
@@ -757,7 +763,14 @@ async def search_documents(payload: SearchPayload) -> dict[str, List[SearchResul
     folders = [f.strip() for f in payload.folders if f and f.strip()]
     try:
         with _EMBED_LOCK:
-            results = searcher.search(query, top_k=top_k, folders=folders if folders else None)
+            results = searcher.search(
+                query,
+                top_k=top_k,
+                folders=folders if folders else None,
+                collection_ids=payload.collection_ids or None,
+                favorite=payload.favorite,
+                include_notes=payload.include_notes,
+            )
     except ValueError as exc:
         # e.g. index built with a different embedding model - tell the user
         # instead of leaking a raw 500.
@@ -1551,6 +1564,23 @@ async def list_documents(db: Path | None = None) -> dict[str, Any]:
     store = SQLiteVectorStore(resolved_db, dimension=0)
     try:
         documents = store.list_documents()
+        collections_by_doc: dict[int, list[dict]] = {}
+        for row in store.connection.execute(
+            "SELECT dc.document_id, c.id, c.name FROM document_collections dc"
+            " JOIN collections c ON c.id = dc.collection_id"
+        ).fetchall():
+            collections_by_doc.setdefault(int(row["document_id"]), []).append(
+                {"id": int(row["id"]), "name": row["name"]}
+            )
+        note_counts = {
+            int(row["document_id"]): int(row["n"])
+            for row in store.connection.execute(
+                "SELECT document_id, COUNT(*) AS n FROM document_notes GROUP BY document_id"
+            ).fetchall()
+        }
+        for document in documents:
+            document["collections"] = collections_by_doc.get(document["id"], [])
+            document["note_count"] = note_counts.get(document["id"], 0)
         stats = store.get_stats()
     finally:
         store.close()
@@ -1959,6 +1989,7 @@ async def update_settings(payload: SettingsPayload) -> dict:
         "ollama_api_key",
         "llm_backend",
         "llm_model",
+        "theme",
     ):
         value = getattr(payload, field)
         if value is not None:
