@@ -602,3 +602,120 @@ class TestHybridContextStrategy:
         assert len(large_ctx) < large_n
 
         store.close()
+
+
+# ── RAGEngine.answer tests ────────────────────────────────────────────────────
+
+
+def _hit(path, title, chunk_index, score, text, page=None):
+    metadata = {"title": title, "page": page} if page else {"title": title}
+    return SearchResult(
+        path=Path(path),
+        title=title,
+        chunk_index=chunk_index,
+        score=score,
+        text=text,
+        metadata=metadata,
+    )
+
+
+class TestRagAnswer:
+    """Cross-library answer() with citations, diversity and confidence gate."""
+
+    def _store_two_docs(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "answer.db", dimension=8)
+        for path, title in (("/tmp/a.pdf", "Doc A"), ("/tmp/b.pdf", "Doc B")):
+            doc = DocumentMetadata(
+                path=Path(path), title=title, sha256=f"sha{path}", mtime=1.0, size=10
+            )
+            chunks = [
+                ChunkRecord(
+                    document_path=doc.path,
+                    index=i,
+                    text=f"{title} chunk {i}: clausola di rinnovo automatico",
+                    metadata={"title": title, "page": i + 1},
+                )
+                for i in range(6)
+            ]
+            store.upsert_document(doc, chunks, np.zeros((6, 8), dtype="float32"))
+        return store
+
+    def _engine(self, store, results, answer_text):
+        searcher = MagicMock()
+        searcher.search.return_value = results
+        llm = MagicMock()
+        llm.chat.return_value = answer_text
+        llm.chat_stream = MagicMock()
+        return RAGEngine(searcher, store, llm)
+
+    def test_answer_returns_citations_from_context(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            results = [
+                _hit("/tmp/a.pdf", "Doc A", 0, 0.91, "rinnovo annuale 60 giorni", page=1),
+                _hit("/tmp/b.pdf", "Doc B", 2, 0.82, "rinnovo tacito 30 giorni", page=3),
+            ]
+            engine = self._engine(store, results, "In due casi [1]. Nel terzo [2].")
+
+            out = engine.answer("clausole di rinnovo")
+
+            assert out.candidates == 2
+            assert out.confident is True
+            assert "[1]" in out.answer
+            assert [s.index for s in out.sources] == [1, 2]
+            assert out.sources[0].path == "/tmp/a.pdf"
+            assert out.sources[0].page == 1
+            assert out.sources[0].snippet
+        finally:
+            store.close()
+
+    def test_answer_caps_chunks_per_document(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            results = [
+                _hit("/tmp/a.pdf", "Doc A", i, 0.9 - i * 0.01, f"chunk {i}")
+                for i in range(4)
+            ]
+            engine = self._engine(store, results, "Risposta [1].")
+
+            out = engine.answer("clausole", top_k=4, max_per_doc=2)
+
+            assert out.passages == 2
+            assert all(s.path == "/tmp/a.pdf" for s in out.sources)
+        finally:
+            store.close()
+
+    def test_answer_strips_invalid_citation_markers(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            results = [
+                _hit("/tmp/a.pdf", "Doc A", 0, 0.9, "primo"),
+                _hit("/tmp/b.pdf", "Doc B", 0, 0.8, "secondo"),
+            ]
+            engine = self._engine(store, results, "Doppio [1][2] e inventato [3].")
+
+            out = engine.answer("clausole")
+
+            assert "[3]" not in out.answer
+            assert "[1]" in out.answer and "[2]" in out.answer
+            assert len(out.sources) == 2
+        finally:
+            store.close()
+
+    def test_answer_low_confidence_is_honest(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            results = [
+                _hit("/tmp/a.pdf", "Doc A", 0, 0.10, "poco pertinente"),
+                _hit("/tmp/b.pdf", "Doc B", 0, 0.05, "ancora meno"),
+            ]
+            engine = self._engine(store, results, "Non dovevi rispondere.")
+
+            out = engine.answer("argomento non presente")
+
+            assert out.confident is False
+            assert "non ho trovato" in out.answer.lower()
+            assert len(out.sources) == 2
+            engine.llm.chat.assert_not_called()
+        finally:
+            store.close()

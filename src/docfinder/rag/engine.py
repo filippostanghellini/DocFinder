@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List
 
@@ -22,11 +23,24 @@ _MAX_CONTEXT_CHARS = _MAX_CONTEXT_TOKENS * _CHARS_PER_TOKEN  # 16 000 chars
 # 20 chunks × ~500 chars ≈ 10 000 chars, well within the 16 000 char budget.
 _SMALL_DOC_THRESHOLD = 20
 
+# Below this rerank score the engine answers honestly instead of hallucinating.
+_CONFIDENCE_THRESHOLD = 0.30
+
+# Per-document context budget for the cited-answer pipeline.
+_ANSWER_DOC_CONTEXT_CHARS = 2800
+
 _SYSTEM_PROMPT = (
     "You are a helpful assistant that answers questions based on the provided document context. "
     "Use ONLY the information from the context below to answer. "
     "If the context does not contain enough information, say so clearly. "
     "Answer in the same language as the user's question."
+)
+
+_ANSWER_SYSTEM_PROMPT = (
+    "You are a helpful assistant that answers questions using the numbered context passages "
+    "provided by the user. Use ONLY those passages. Cite the passages you used with their "
+    "number in square brackets, like [1] or [2]. If the passages do not contain enough "
+    "information, say so clearly. Answer in the same language as the user's question."
 )
 
 
@@ -37,6 +51,33 @@ class RAGResult:
     answer: str
     sources: List[SearchResult]
     context_chunks: List[dict]
+
+
+@dataclass(slots=True)
+class Citation:
+    """One numbered source of a cited answer."""
+
+    index: int
+    document_id: int
+    path: str
+    title: str
+    page: int | None = None
+    line_start: int | None = None
+    start_sec: float | None = None
+    snippet: str = ""
+    kind: str = "chunk"
+    note_id: int | None = None
+
+
+@dataclass(slots=True)
+class RAGAnswer:
+    """Cited answer produced by the cross-library pipeline."""
+
+    answer: str
+    sources: List[Citation] = field(default_factory=list)
+    candidates: int = 0
+    passages: int = 0
+    confident: bool = True
 
 
 class RAGEngine:
@@ -116,6 +157,168 @@ class RAGEngine:
         )
 
         return RAGResult(answer=answer, sources=results, context_chunks=context_chunks)
+
+    # ── cited cross-library answer ──────────────────────────────────────
+
+    def answer(
+        self,
+        question: str,
+        *,
+        top_k: int = 8,
+        max_per_doc: int = 2,
+        folders: list[str] | None = None,
+        collection_ids: list[int] | None = None,
+        favorite: bool | None = None,
+        include_notes: bool = True,
+        max_tokens: int = 1024,
+        temperature: float = 0.2,
+    ) -> RAGAnswer:
+        """Answer one question across the library, citing numbered passages."""
+        results = self.searcher.search(
+            question,
+            top_k=top_k,
+            folders=folders,
+            collection_ids=collection_ids,
+            favorite=favorite,
+            include_notes=include_notes,
+        )
+        candidates = len(results)
+        if not results:
+            return RAGAnswer(
+                answer=(
+                    "Non ho trovato documenti pertinenti per la tua domanda "
+                    "nella libreria indicizzata."
+                ),
+                candidates=0,
+                passages=0,
+                confident=False,
+            )
+
+        # Diversity: at most ``max_per_doc`` passages per document.
+        per_doc: dict[str, int] = {}
+        selected: List[SearchResult] = []
+        for result in results:
+            key = str(result.path)
+            if per_doc.get(key, 0) >= max_per_doc:
+                continue
+            per_doc[key] = per_doc.get(key, 0) + 1
+            selected.append(result)
+
+        contexts: list[tuple[Citation, str]] = []
+        for index, result in enumerate(selected, start=1):
+            citation, text = self._expand_for_answer(result, index)
+            if text:
+                contexts.append((citation, text))
+
+        sources = [citation for citation, _ in contexts]
+        best_score = max(result.score for result in results)
+        if best_score < _CONFIDENCE_THRESHOLD:
+            answer = (
+                "Non ho trovato passaggi abbastanza pertinenti per rispondere. "
+                "Ecco i più vicini: puoi aprirli o provare a riformulare la domanda."
+            )
+            return RAGAnswer(
+                answer=answer,
+                sources=sources,
+                candidates=candidates,
+                passages=len(contexts),
+                confident=False,
+            )
+
+        context_text = self._numbered_context_text(contexts)
+        messages = [
+            {"role": "system", "content": _ANSWER_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"Context:\n{context_text}\n\n"
+                    f"Question: {question}\n\n"
+                    "Answer based only on the context above and cite the passages "
+                    "you used with [n]:"
+                ),
+            },
+        ]
+        raw = self.llm.chat(messages, max_tokens=max_tokens, temperature=temperature)
+        answer = self._strip_invalid_citations(raw, len(contexts))
+        return RAGAnswer(
+            answer=answer,
+            sources=sources,
+            candidates=candidates,
+            passages=len(contexts),
+            confident=True,
+        )
+
+    def _expand_for_answer(self, result: SearchResult, index: int) -> tuple[Citation, str]:
+        """Build one citation plus its expanded context text for a search hit."""
+        citation = Citation(
+            index=index,
+            document_id=-1,
+            path=str(result.path),
+            title=result.title,
+            page=result.metadata.get("page"),
+            line_start=result.metadata.get("line_start"),
+            start_sec=result.metadata.get("start_sec"),
+            snippet=result.text[:200],
+            kind=result.kind,
+            note_id=result.note_id,
+        )
+
+        normalized_path = str(result.path).replace("\\", "/")
+        row = self.store.connection.execute(
+            "SELECT id FROM documents WHERE REPLACE(path, '\\', '/') = ?",
+            (normalized_path,),
+        ).fetchone()
+
+        if result.kind == "note":
+            citation.document_id = row["id"] if row else -1
+            return citation, result.text
+
+        if row is None:
+            # shortcut: <hit whose file left the index mid-answer>, <upgrade: never in practice>
+            return citation, result.text
+
+        doc_id = row["id"]
+        citation.document_id = doc_id
+        page = result.metadata.get("page")
+        try:
+            if page is not None:
+                chunks = self.store.get_context_by_page(
+                    doc_id, page, max_chars=_ANSWER_DOC_CONTEXT_CHARS
+                )
+            else:
+                chunks = self.store.get_context_window(doc_id, result.chunk_index, 4)
+        except (TypeError, AttributeError):
+            # shortcut: <stores without page/window helpers>, <upgrade: any v3 store>
+            chunks = []
+        if not chunks:
+            return citation, result.text
+        text = "\n\n".join(c["text"] for c in chunks)[:_ANSWER_DOC_CONTEXT_CHARS]
+        return citation, text
+
+    @staticmethod
+    def _numbered_context_text(contexts: list[tuple[Citation, str]]) -> str:
+        parts: list[str] = []
+        for citation, text in contexts:
+            header = f"[{citation.index}] Document: {citation.path}"
+            if citation.page is not None:
+                header += f" (page {citation.page})"
+            elif citation.line_start is not None:
+                header += f" (lines {citation.line_start}+)"
+            elif citation.start_sec is not None:
+                header += f" (at {citation.start_sec:.0f}s)"
+            if citation.kind == "note":
+                header = f"[{citation.index}] User note on: {citation.path}"
+            parts.append(f"{header}\n{text}")
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _strip_invalid_citations(answer: str, n: int) -> str:
+        """Drop [k] markers that point at no context passage."""
+
+        def _keep(match: re.Match[str]) -> str:
+            return match.group(0) if int(match.group(1)) <= n else ""
+
+        return re.sub(r"\[(\d+)\]", _keep, answer).strip()
 
     # ── internals ───────────────────────────────────────────────────────
 
