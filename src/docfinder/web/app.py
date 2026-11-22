@@ -19,6 +19,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, List
 
+import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -303,6 +304,341 @@ async def sync_reconcile() -> dict:
     store = _sync_store()
     count = reconcile(folders, store, on_event=lambda ev: _sync_state["queue"].submit(ev))
     return {"events": count}
+
+
+# ── Organization: collections, favorites, saved searches ──────────────────
+
+
+class CollectionPayload(BaseModel):
+    name: str
+    db: Path | None = None
+
+
+class CollectionDocsPayload(BaseModel):
+    document_ids: List[int]
+    db: Path | None = None
+
+
+class FavoritePayload(BaseModel):
+    favorite: bool
+    db: Path | None = None
+
+
+class SavedSearchPayload(BaseModel):
+    name: str
+    query: str
+    folders: List[str] = []
+    db: Path | None = None
+
+
+class NotePayload(BaseModel):
+    text: str
+    source: str = "manual"
+    prompt: str | None = None
+    db: Path | None = None
+
+
+class NoteUpdatePayload(BaseModel):
+    text: str
+    db: Path | None = None
+
+
+class GenerateNotePayload(BaseModel):
+    document_id: int
+    prompt: str
+    page: int | None = None
+    db: Path | None = None
+
+
+def _open_org_store(db: Path | None) -> SQLiteVectorStore:
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+    return SQLiteVectorStore(resolved_db, dimension=0)
+
+
+def _embed_note(text: str) -> bytes:
+    embedder = _get_embedder()
+    with _EMBED_LOCK:
+        vectors = embedder.embed([text])
+    vector = np.asarray(vectors, dtype="float32")[0]
+    return vector.tobytes()
+
+
+@app.get("/collections")
+async def collections_list(db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        return {"collections": store.list_collections()}
+    finally:
+        store.close()
+
+
+@app.post("/collections")
+async def collections_create(payload: CollectionPayload) -> dict:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Empty collection name")
+    store = _open_org_store(payload.db)
+    try:
+        try:
+            with store.transaction():
+                cid = store.add_collection(name)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"id": cid, "name": name}
+    finally:
+        store.close()
+
+
+@app.patch("/collections/{collection_id}")
+async def collections_rename(collection_id: int, payload: CollectionPayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        with store.transaction():
+            renamed = store.rename_collection(collection_id, payload.name.strip())
+        if not renamed:
+            raise HTTPException(status_code=404, detail="Collection not found")
+        return {"id": collection_id, "name": payload.name.strip()}
+    finally:
+        store.close()
+
+
+@app.delete("/collections/{collection_id}")
+async def collections_delete(collection_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            deleted = store.delete_collection(collection_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Collection not found")
+        return {"deleted": True}
+    finally:
+        store.close()
+
+
+@app.post("/collections/{collection_id}/documents")
+async def collections_assign(collection_id: int, payload: CollectionDocsPayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        if not store.connection.execute(
+            "SELECT id FROM collections WHERE id = ?", (collection_id,)
+        ).fetchone():
+            raise HTTPException(status_code=404, detail="Collection not found")
+        with store.transaction():
+            for doc_id in payload.document_ids:
+                current = [c["id"] for c in store.get_document_collections(doc_id)]
+                if collection_id not in current:
+                    current.append(collection_id)
+                store.set_document_collections(doc_id, current)
+        return {"collection_id": collection_id, "document_ids": payload.document_ids}
+    finally:
+        store.close()
+
+
+@app.delete("/collections/{collection_id}/documents/{document_id}")
+async def collections_unassign(collection_id: int, document_id: int, db: Path | None) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            current = [c["id"] for c in store.get_document_collections(document_id)]
+            if collection_id in current:
+                current.remove(collection_id)
+                store.set_document_collections(document_id, current)
+        return {"collection_id": collection_id, "document_id": document_id}
+    finally:
+        store.close()
+
+
+@app.post("/documents/{document_id}/favorite")
+async def documents_favorite(document_id: int, payload: FavoritePayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        row = store.connection.execute(
+            "SELECT id FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        with store.transaction():
+            store.set_favorite(document_id, payload.favorite)
+        return {"id": document_id, "favorite": payload.favorite}
+    finally:
+        store.close()
+
+
+@app.get("/saved-searches")
+async def saved_searches_list(db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        return {"searches": store.list_searches()}
+    finally:
+        store.close()
+
+
+@app.post("/saved-searches")
+async def saved_searches_create(payload: SavedSearchPayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        with store.transaction():
+            sid = store.save_search(
+                payload.name.strip(), payload.query.strip(), folders=payload.folders or None
+            )
+        return {"id": sid}
+    finally:
+        store.close()
+
+
+@app.delete("/saved-searches/{search_id}")
+async def saved_searches_delete(search_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            deleted = store.delete_search(search_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Saved search not found")
+        return {"deleted": True}
+    finally:
+        store.close()
+
+
+# ── Notes (post-its) ───────────────────────────────────────────────────────
+
+
+@app.get("/documents/{document_id}/notes")
+async def notes_list(document_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        return {"notes": store.list_notes(document_id)}
+    finally:
+        store.close()
+
+
+@app.post("/documents/{document_id}/notes")
+async def notes_create(document_id: int, payload: NotePayload) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty note text")
+    store = _open_org_store(payload.db)
+    try:
+        row = store.connection.execute(
+            "SELECT id FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        embedding = _embed_note(text)
+        with store.transaction():
+            note_id = store.add_note(
+                document_id,
+                text,
+                source=payload.source,
+                prompt=payload.prompt,
+                embedding=embedding,
+            )
+        return {"id": note_id}
+    finally:
+        store.close()
+
+
+@app.patch("/notes/{note_id}")
+async def notes_update(note_id: int, payload: NoteUpdatePayload) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty note text")
+    store = _open_org_store(payload.db)
+    try:
+        embedding = _embed_note(text)
+        with store.transaction():
+            updated = store.update_note(note_id, text, embedding=embedding)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Note not found")
+        return {"id": note_id, "text": text}
+    finally:
+        store.close()
+
+
+@app.delete("/notes/{note_id}")
+async def notes_delete(note_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            deleted = store.delete_note(note_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Note not found")
+        return {"deleted": True}
+    finally:
+        store.close()
+
+
+@app.post("/notes/generate")
+async def notes_generate(payload: GenerateNotePayload) -> dict:
+    """Draft a note with the local LLM. Never saves: the user reviews first."""
+    if _rag_llm is None:
+        raise HTTPException(
+            status_code=503,
+            detail="RAG model not loaded. Enable AI Chat in Settings and download a model first.",
+        )
+    prompt = payload.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Empty prompt")
+
+    store = _open_org_store(payload.db)
+    try:
+        doc_row = store.connection.execute(
+            "SELECT id, privacy FROM documents WHERE id = ?", (payload.document_id,)
+        ).fetchone()
+        if doc_row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        if (
+            doc_row["privacy"]
+            and isinstance(_rag_llm, OllamaLLM)
+            and not is_local_url(_rag_llm.base_url)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="This document is marked 100% privacy - note generation "
+                "requires a local or localhost LLM",
+            )
+
+        n_ctx = getattr(_rag_llm, "n_ctx", 4096)
+        budget = max((n_ctx - 800) * 4, 1000)
+        if payload.page is not None:
+            context_chunks = store.get_context_by_page(
+                payload.document_id, payload.page, max_chars=budget
+            )
+        else:
+            context_chunks = []
+            total = 0
+            rows = store.connection.execute(
+                "SELECT text FROM chunks WHERE document_id = ? ORDER BY chunk_index",
+                (payload.document_id,),
+            ).fetchall()
+            for row in rows:
+                if total + len(row["text"]) > budget:
+                    remaining = budget - total
+                    if remaining > 100:
+                        context_chunks.append({"text": row["text"][:remaining]})
+                    break
+                context_chunks.append({"text": row["text"]})
+                total += len(row["text"])
+        if not context_chunks:
+            raise HTTPException(status_code=404, detail="No chunks found for this document")
+        context = "\n\n".join(c["text"] for c in context_chunks)
+    finally:
+        store.close()
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You write short memory notes about documents. Use ONLY the passage "
+                "provided. Reply with the note alone (max 60 words), no preamble, "
+                "in the same language as the user's prompt."
+            ),
+        },
+        {"role": "user", "content": f"Passage:\n{context}\n\nPrompt: {prompt}"},
+    ]
+    draft = await asyncio.to_thread(_rag_llm.chat, messages, max_tokens=200, temperature=0.2)
+    return {"draft": draft.strip()[:400]}
 
 
 class SearchPayload(BaseModel):

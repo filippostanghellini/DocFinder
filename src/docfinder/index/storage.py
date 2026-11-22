@@ -901,6 +901,7 @@ class SQLiteVectorStore:
                 d.mtime,
                 d.size,
                 d.privacy,
+                d.favorite,
                 d.created_at,
                 d.updated_at,
                 COUNT(c.id) as chunk_count
@@ -920,6 +921,7 @@ class SQLiteVectorStore:
                 "mtime": row["mtime"],
                 "size": row["size"],
                 "privacy": bool(row["privacy"]),
+                "favorite": bool(row["favorite"]),
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
                 "chunk_count": row["chunk_count"],

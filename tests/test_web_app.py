@@ -921,3 +921,175 @@ class TestSync:
             assert sync_queue.pending == 0
         finally:
             sync_queue.stop(join=True)
+
+
+class TestOrganizationRoutes:
+    """Collections, favorites and saved searches endpoints."""
+
+    def _seed_doc(self, tmp_path, path, text=" contenuto "):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        db_path = tmp_path / "org.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        doc = DocumentMetadata(
+            path=Path(path), title=Path(path).name, sha256=f"sha{path}", mtime=1.0, size=10
+        )
+        chunks = [
+            ChunkRecord(document_path=doc.path, index=0, text=text, metadata={"title": doc.title})
+        ]
+        store.upsert_document(doc, chunks, np.zeros((1, 4), dtype="float32"))
+        store.close()
+        return db_path
+
+    def test_collections_flow(self, tmp_path):
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
+        doc_id = 1
+
+        resp = client.post("/collections", json={"name": "Contratti", "db": str(db_path)})
+        assert resp.status_code == 200
+        cid = resp.json()["id"]
+
+        resp = client.get("/collections", params={"db": str(db_path)})
+        assert resp.status_code == 200
+        assert resp.json()["collections"][0]["name"] == "Contratti"
+
+        resp = client.post(
+            f"/collections/{cid}/documents", json={"document_ids": [doc_id], "db": str(db_path)}
+        )
+        assert resp.status_code == 200
+
+        resp = client.get("/collections", params={"db": str(db_path)})
+        assert resp.json()["collections"][0]["document_count"] == 1
+
+        resp = client.patch(
+            f"/collections/{cid}", json={"name": "Contratti 2026", "db": str(db_path)}
+        )
+        assert resp.status_code == 200
+
+        resp = client.delete(f"/collections/{cid}", params={"db": str(db_path)})
+        assert resp.status_code == 200
+        assert client.get("/documents", params={"db": str(db_path)}).status_code == 200
+
+    def test_collections_duplicate_name_409(self, tmp_path):
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
+        client.post("/collections", json={"name": "Dup", "db": str(db_path)})
+        resp = client.post("/collections", json={"name": "Dup", "db": str(db_path)})
+        assert resp.status_code == 409
+
+    def test_favorite_toggle_exposed_in_documents(self, tmp_path):
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
+        resp = client.post("/documents/1/favorite", json={"favorite": True, "db": str(db_path)})
+        assert resp.status_code == 200
+        docs = client.get("/documents", params={"db": str(db_path)}).json()
+        first = docs["documents"][0] if isinstance(docs, dict) else docs[0]
+        assert first["favorite"] is True
+
+    def test_saved_searches_crud(self, tmp_path):
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
+        resp = client.post(
+            "/saved-searches",
+            json={"name": "Rinnovi", "query": "rinnovo", "folders": ["/tmp"], "db": str(db_path)},
+        )
+        assert resp.status_code == 200
+        sid = resp.json()["id"]
+
+        resp = client.get("/saved-searches", params={"db": str(db_path)})
+        assert resp.json()["searches"][0]["name"] == "Rinnovi"
+        assert resp.json()["searches"][0]["folders"] == ["/tmp"]
+
+        assert (
+            client.delete(f"/saved-searches/{sid}", params={"db": str(db_path)}).status_code == 200
+        )
+        assert client.get("/saved-searches", params={"db": str(db_path)}).json()["searches"] == []
+
+
+class TestNotesRoutes:
+    """Post-it notes: CRUD with embeddings, AI draft generation."""
+
+    def _seed_doc(self, tmp_path, path, privacy=False):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        db_path = tmp_path / "notes.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        doc = DocumentMetadata(
+            path=Path(path), title=Path(path).name, sha256=f"sha{path}", mtime=1.0, size=10
+        )
+        chunks = [
+            ChunkRecord(
+                document_path=doc.path,
+                index=0,
+                text="clausola di rinnovo automatico",
+                metadata={"title": doc.title, "page": 1},
+            )
+        ]
+        store.upsert_document(doc, chunks, np.zeros((1, 4), dtype="float32"), privacy=privacy)
+        store.close()
+        return db_path
+
+    def _fake_embedder(self):
+        embedder = MagicMock()
+        embedder.dimension = 4
+        embedder.embed_query.return_value = np.zeros(4)
+        embedder.embed.return_value = np.zeros((1, 4))
+        return embedder
+
+    def test_notes_crud_with_embedding(self, tmp_path, monkeypatch):
+        from docfinder.web import app as webapp
+
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
+        monkeypatch.setattr(webapp, "_get_embedder", lambda: self._fake_embedder())
+
+        resp = client.post(
+            "/documents/1/notes",
+            json={"text": "Importante per Acme", "db": str(db_path)},
+        )
+        assert resp.status_code == 200
+        note_id = resp.json()["id"]
+
+        resp = client.get("/documents/1/notes", params={"db": str(db_path)})
+        notes = resp.json()["notes"]
+        assert notes[0]["id"] == note_id
+        assert notes[0]["text"] == "Importante per Acme"
+
+        resp = client.patch(
+            f"/notes/{note_id}", json={"text": "Importante: rinnovo 60gg", "db": str(db_path)}
+        )
+        assert resp.status_code == 200
+        assert (
+            client.get("/documents/1/notes", params={"db": str(db_path)}).json()["notes"][0]["text"]
+            == "Importante: rinnovo 60gg"
+        )
+
+        assert client.delete(f"/notes/{note_id}", params={"db": str(db_path)}).status_code == 200
+        assert client.get("/documents/1/notes", params={"db": str(db_path)}).json()["notes"] == []
+
+    def test_notes_generate_returns_draft(self, tmp_path, monkeypatch):
+        from docfinder.web import app as webapp
+
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
+        monkeypatch.setattr(webapp, "_get_embedder", lambda: self._fake_embedder())
+        fake_llm = MagicMock()
+        fake_llm.n_ctx = 4096
+        fake_llm.chat.return_value = "Contratto con rinnovo automatico annuale."
+        monkeypatch.setattr(webapp, "_rag_llm", fake_llm)
+
+        resp = client.post(
+            "/notes/generate",
+            json={"document_id": 1, "prompt": "Perché è importante?", "db": str(db_path)},
+        )
+        assert resp.status_code == 200
+        assert "rinnovo" in resp.json()["draft"].lower()
+
+    def test_notes_generate_privacy_blocks_remote_ollama(self, tmp_path, monkeypatch):
+        from docfinder.ollama import OllamaLLM
+        from docfinder.web import app as webapp
+
+        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf", privacy=True)
+        monkeypatch.setattr(webapp, "_get_embedder", lambda: self._fake_embedder())
+        monkeypatch.setattr(webapp, "_rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+
+        resp = client.post(
+            "/notes/generate",
+            json={"document_id": 1, "prompt": "Perché è importante?", "db": str(db_path)},
+        )
+        assert resp.status_code == 403
