@@ -80,6 +80,26 @@ class RAGAnswer:
     confident: bool = True
 
 
+_NO_RESULTS_ANSWER = (
+    "Non ho trovato documenti pertinenti per la tua domanda nella libreria indicizzata."
+)
+_LOW_CONFIDENCE_ANSWER = (
+    "Non ho trovato passaggi abbastanza pertinenti per rispondere. "
+    "Ecco i più vicini: puoi aprirli o provare a riformulare la domanda."
+)
+
+
+@dataclass(slots=True)
+class PreparedAnswer:
+    """Search + citation phase of answer(), ready for generation."""
+
+    question: str
+    contexts: list[tuple[Citation, str]] = field(default_factory=list)
+    candidates: int = 0
+    confident: bool = True
+    no_results: bool = False
+
+
 class RAGEngine:
     """Orchestrates retrieval (Searcher) and generation (LocalLLM).
 
@@ -174,6 +194,36 @@ class RAGEngine:
         temperature: float = 0.2,
     ) -> RAGAnswer:
         """Answer one question across the library, citing numbered passages."""
+        prepared = self.prepare(
+            question,
+            top_k=top_k,
+            max_per_doc=max_per_doc,
+            folders=folders,
+            collection_ids=collection_ids,
+            favorite=favorite,
+            include_notes=include_notes,
+        )
+        answer = self.generate(prepared, max_tokens=max_tokens, temperature=temperature)
+        return RAGAnswer(
+            answer=answer,
+            sources=[citation for citation, _ in prepared.contexts],
+            candidates=prepared.candidates,
+            passages=len(prepared.contexts),
+            confident=prepared.confident,
+        )
+
+    def prepare(
+        self,
+        question: str,
+        *,
+        top_k: int = 8,
+        max_per_doc: int = 2,
+        folders: list[str] | None = None,
+        collection_ids: list[int] | None = None,
+        favorite: bool | None = None,
+        include_notes: bool = True,
+    ) -> PreparedAnswer:
+        """Run retrieval, diversity and context expansion; no LLM call."""
         results = self.searcher.search(
             question,
             top_k=top_k,
@@ -184,15 +234,7 @@ class RAGEngine:
         )
         candidates = len(results)
         if not results:
-            return RAGAnswer(
-                answer=(
-                    "Non ho trovato documenti pertinenti per la tua domanda "
-                    "nella libreria indicizzata."
-                ),
-                candidates=0,
-                passages=0,
-                confident=False,
-            )
+            return PreparedAnswer(question=question, candidates=0, confident=False, no_results=True)
 
         # Diversity: at most ``max_per_doc`` passages per document.
         per_doc: dict[str, int] = {}
@@ -210,43 +252,50 @@ class RAGEngine:
             if text:
                 contexts.append((citation, text))
 
-        sources = [citation for citation, _ in contexts]
         best_score = max(result.score for result in results)
-        if best_score < _CONFIDENCE_THRESHOLD:
-            answer = (
-                "Non ho trovato passaggi abbastanza pertinenti per rispondere. "
-                "Ecco i più vicini: puoi aprirli o provare a riformulare la domanda."
-            )
-            return RAGAnswer(
-                answer=answer,
-                sources=sources,
-                candidates=candidates,
-                passages=len(contexts),
-                confident=False,
-            )
+        confident = best_score >= _CONFIDENCE_THRESHOLD
+        return PreparedAnswer(
+            question=question,
+            contexts=contexts,
+            candidates=candidates,
+            confident=confident,
+        )
 
-        context_text = self._numbered_context_text(contexts)
+    def generate(
+        self,
+        prepared: PreparedAnswer,
+        *,
+        stream: bool = False,
+        on_token=None,
+        max_tokens: int = 1024,
+        temperature: float = 0.2,
+    ) -> str:
+        """Generate the answer for a prepared context; optional token streaming."""
+        if prepared.no_results:
+            return _NO_RESULTS_ANSWER
+        if not prepared.confident:
+            return _LOW_CONFIDENCE_ANSWER
+
+        context_text = self._numbered_context_text(prepared.contexts)
         messages = [
             {"role": "system", "content": _ANSWER_SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": (
                     f"Context:\n{context_text}\n\n"
-                    f"Question: {question}\n\n"
+                    f"Question: {prepared.question}\n\n"
                     "Answer based only on the context above and cite the passages "
                     "you used with [n]:"
                 ),
             },
         ]
-        raw = self.llm.chat(messages, max_tokens=max_tokens, temperature=temperature)
-        answer = self._strip_invalid_citations(raw, len(contexts))
-        return RAGAnswer(
-            answer=answer,
-            sources=sources,
-            candidates=candidates,
-            passages=len(contexts),
-            confident=True,
-        )
+        if stream and on_token is not None:
+            raw = self.llm.chat_stream(
+                messages, max_tokens=max_tokens, temperature=temperature, on_token=on_token
+            )
+        else:
+            raw = self.llm.chat(messages, max_tokens=max_tokens, temperature=temperature)
+        return self._strip_invalid_citations(raw, len(prepared.contexts))
 
     def _expand_for_answer(self, result: SearchResult, index: int) -> tuple[Citation, str]:
         """Build one citation plus its expanded context text for a search hit."""

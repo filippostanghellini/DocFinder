@@ -673,8 +673,7 @@ class TestRagAnswer:
         store = self._store_two_docs(tmp_path)
         try:
             results = [
-                _hit("/tmp/a.pdf", "Doc A", i, 0.9 - i * 0.01, f"chunk {i}")
-                for i in range(4)
+                _hit("/tmp/a.pdf", "Doc A", i, 0.9 - i * 0.01, f"chunk {i}") for i in range(4)
             ]
             engine = self._engine(store, results, "Risposta [1].")
 
@@ -744,9 +743,7 @@ class TestLocalLLMChatStream:
 
         llm = LocalLLM(Path("/fake/model.gguf"), n_ctx=512, n_gpu_layers=0)
         tokens: list[str] = []
-        text = llm.chat_stream(
-            [{"role": "user", "content": "ciao"}], on_token=tokens.append
-        )
+        text = llm.chat_stream([{"role": "user", "content": "ciao"}], on_token=tokens.append)
 
         assert tokens == ["ci", "ao"]
         assert text == "ciao"

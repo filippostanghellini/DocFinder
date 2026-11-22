@@ -359,9 +359,7 @@ class TestSearchFiltersAndNotes:
             store.add_note(
                 doc_id,
                 "nota importante per Acme",
-                embedding=_sq.Binary(
-                    np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32").tobytes()
-                ),
+                embedding=_sq.Binary(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32").tobytes()),
             )
 
             embedder = MagicMock()

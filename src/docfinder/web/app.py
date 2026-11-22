@@ -6,16 +6,19 @@ import asyncio
 import json
 import logging
 import os
+import queue
 import sqlite3
 import subprocess
 import sys
 import threading
 import uuid
 from contextlib import asynccontextmanager, nullcontext
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, List
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from docfinder import __version__ as DOCFINDER_VERSION
@@ -38,6 +41,7 @@ from docfinder.ollama import (
     is_local_url,
     list_ollama_models,
 )
+from docfinder.rag.engine import RAGEngine
 from docfinder.settings import load_settings, normalize_modalities
 from docfinder.settings import save_settings as _save_settings
 from docfinder.web import updater
@@ -584,6 +588,191 @@ async def rag_chat(payload: RAGPayload) -> dict:
         store.close()
 
     return {"answer": answer, "context_chunks_used": len(context_chunks)}
+
+
+class AskPayload(BaseModel):
+    question: str
+    db: Path | None = None
+    folders: List[str] = []
+    collection_ids: List[int] = []
+    favorite: bool | None = None
+    include_notes: bool = True
+    top_k: int = 8
+    max_per_doc: int = 2
+
+
+def _ask_engine(resolved_db: Path) -> tuple[SQLiteVectorStore, RAGEngine]:
+    """Open a store and wire a RAGEngine against the app singletons."""
+    embedder = _get_embedder()
+    reranker = _get_reranker()
+    store = SQLiteVectorStore(resolved_db, dimension=embedder.dimension)
+    searcher = Searcher(embedder, store, reranker=reranker)
+    return store, RAGEngine(searcher, store, _rag_llm)
+
+
+def _ask_privacy_blocked(store: SQLiteVectorStore, payload: AskPayload) -> bool:
+    """A remote Ollama LLM must not read privacy-marked documents in scope."""
+    if not (isinstance(_rag_llm, OllamaLLM) and not is_local_url(_rag_llm.base_url)):
+        return False
+
+    sql = "SELECT COUNT(*) AS n FROM documents d WHERE d.privacy = 1"
+    params: list[Any] = []
+    conditions: list[str] = []
+
+    folders = [f.strip() for f in payload.folders if f and f.strip()]
+    if folders:
+        clauses = []
+        for folder in folders:
+            norm = folder.replace("\\", "/")
+            clauses.append("(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)")
+            params.extend([norm, norm + "/%"])
+        conditions.append("(" + " OR ".join(clauses) + ")")
+
+    if payload.collection_ids:
+        placeholders = ",".join("?" for _ in payload.collection_ids)
+        conditions.append(
+            "d.id IN (SELECT document_id FROM document_collections"
+            f" WHERE collection_id IN ({placeholders}))"
+        )
+        params.extend(payload.collection_ids)
+
+    if payload.favorite is not None:
+        conditions.append("d.favorite = ?")
+        params.append(int(payload.favorite))
+
+    if conditions:
+        sql += " AND " + " AND ".join(conditions)
+    row = store.connection.execute(sql, params).fetchone()
+    return row["n"] > 0
+
+
+def _ask_validate(payload: AskPayload) -> Path:
+    """Shared guards for /rag/ask and /rag/ask/stream."""
+    if not payload.question.strip():
+        raise HTTPException(status_code=400, detail="Empty question")
+    if _rag_llm is None:
+        raise HTTPException(
+            status_code=503,
+            detail="RAG model not loaded. Enable AI Chat in Settings and download a model first.",
+        )
+    resolved_db = _resolve_db_path(payload.db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+    return resolved_db
+
+
+@app.post("/rag/ask")
+async def rag_ask(payload: AskPayload) -> dict:
+    """Answer one question across the library, citing numbered passages."""
+    resolved_db = _ask_validate(payload)
+    store, engine = _ask_engine(resolved_db)
+    try:
+        if _ask_privacy_blocked(store, payload):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "The search scope includes 100% privacy documents - "
+                    "chat requires a local or localhost LLM"
+                ),
+            )
+        answer = await asyncio.to_thread(
+            engine.answer,
+            payload.question.strip(),
+            top_k=max(1, min(payload.top_k, 20)),
+            max_per_doc=max(1, min(payload.max_per_doc, 5)),
+            folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
+            collection_ids=payload.collection_ids or None,
+            favorite=payload.favorite,
+            include_notes=payload.include_notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        store.close()
+
+    return {
+        "answer": answer.answer,
+        "sources": [asdict(c) for c in answer.sources],
+        "candidates": answer.candidates,
+        "passages": answer.passages,
+        "confident": answer.confident,
+    }
+
+
+@app.post("/rag/ask/stream")
+async def rag_ask_stream(payload: AskPayload):
+    """SSE stream for a cited answer: status → sources → tokens → done."""
+    resolved_db = _ask_validate(payload)
+    store, engine = _ask_engine(resolved_db)
+    if _ask_privacy_blocked(store, payload):
+        store.close()
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "The search scope includes 100% privacy documents - "
+                "chat requires a local or localhost LLM"
+            ),
+        )
+
+    events: "queue.Queue" = queue.Queue()
+
+    def _sse(obj: dict) -> str:
+        return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+    def _work() -> None:
+        try:
+            prepared = engine.prepare(
+                payload.question.strip(),
+                top_k=max(1, min(payload.top_k, 20)),
+                max_per_doc=max(1, min(payload.max_per_doc, 5)),
+                folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
+                collection_ids=payload.collection_ids or None,
+                favorite=payload.favorite,
+                include_notes=payload.include_notes,
+            )
+            sources = [asdict(c) for c, _ in prepared.contexts]
+            events.put({"type": "status", "state": "reading"})
+            events.put(
+                {
+                    "type": "sources",
+                    "sources": sources,
+                    "candidates": prepared.candidates,
+                    "confident": prepared.confident,
+                }
+            )
+            events.put({"type": "status", "state": "writing"})
+            answer = engine.generate(
+                prepared,
+                stream=True,
+                on_token=lambda token: events.put({"type": "token", "text": token}),
+            )
+            events.put(
+                {
+                    "type": "done",
+                    "answer": answer,
+                    "sources": sources,
+                    "candidates": prepared.candidates,
+                    "confident": prepared.confident,
+                }
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            LOGGER.exception("rag ask stream failed")
+            events.put({"type": "error", "detail": str(exc)})
+        finally:
+            events.put(None)
+            store.close()
+
+    async def _event_stream():
+        yield _sse({"type": "status", "state": "searching"})
+        worker = threading.Thread(target=_work, daemon=True)
+        worker.start()
+        while True:
+            item = await asyncio.to_thread(events.get)
+            if item is None:
+                break
+            yield _sse(item)
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream")
 
 
 def _open_pdf_at_page(path: Path, page: int) -> bool:

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from docfinder.index.storage import SQLiteVectorStore
 from docfinder.web.app import _ensure_db_parent, _resolve_db_path, app
 
 client = TestClient(app)
@@ -649,3 +652,111 @@ class TestLifespanStartup:
             with TestClient(app) as test_client:
                 response = test_client.get("/system/info")
         assert response.status_code == 200
+
+
+class TestRagAsk:
+    """POST /rag/ask and /rag/ask/stream."""
+
+    def _seed_store(self, tmp_path, privacy=False):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        db_path = tmp_path / "ask.db"
+        store = SQLiteVectorStore(db_path, dimension=4)
+        doc = DocumentMetadata(
+            path=Path("/tmp/contratto.pdf"),
+            title="Contratto",
+            sha256="sha-ask",
+            mtime=1.0,
+            size=10,
+        )
+        chunks = [
+            ChunkRecord(
+                document_path=doc.path,
+                index=i,
+                text=f"clausola di rinnovo automatico {i}",
+                metadata={"title": "Contratto", "page": i + 1},
+            )
+            for i in range(2)
+        ]
+        vectors = np.asarray([[1.0, 0.0, 0.0, 0.0], [0.9, 0.1, 0.0, 0.0]], dtype="float32")
+        store.upsert_document(doc, chunks, vectors, privacy=privacy)
+        store.close()
+        return db_path
+
+    def _fake_embedder(self):
+        embedder = MagicMock()
+        embedder.dimension = 4
+        embedder.embed_query.return_value = np.asarray([1.0, 0.0, 0.0, 0.0])
+        return embedder
+
+    def test_rag_ask_returns_sources(self, tmp_path, monkeypatch):
+        db_path = self._seed_store(tmp_path)
+        fake_llm = MagicMock()
+        fake_llm.chat.return_value = "In due casi il rinnovo è annuale [1]."
+
+        monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
+        monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
+        monkeypatch.setattr("docfinder.web.app._rag_llm", fake_llm)
+
+        resp = client.post(
+            "/rag/ask",
+            json={"question": "clausole di rinnovo", "db": str(db_path)},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "[1]" in data["answer"]
+        assert data["confident"] is True
+        assert data["candidates"] >= 1
+        sources = data["sources"]
+        assert sources and sources[0]["path"] == "/tmp/contratto.pdf"
+        assert sources[0]["page"] in (1, 2)
+        assert sources[0]["index"] == 1
+
+    def test_rag_ask_privacy_blocks_remote_ollama(self, tmp_path, monkeypatch):
+        from docfinder.ollama import OllamaLLM
+
+        db_path = self._seed_store(tmp_path, privacy=True)
+        monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
+        monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
+        monkeypatch.setattr("docfinder.web.app._rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+
+        resp = client.post(
+            "/rag/ask",
+            json={"question": "clausole di rinnovo", "db": str(db_path)},
+        )
+        assert resp.status_code == 403
+
+    def test_rag_ask_stream_yields_events(self, tmp_path, monkeypatch):
+        db_path = self._seed_store(tmp_path)
+        fake_llm = MagicMock()
+        fake_llm.chat.return_value = "Risposta citata [1]."
+
+        def _stream(messages, *, max_tokens=1024, temperature=0.2, on_token=None):
+            for token in ("Ri", "sposta"):
+                on_token(token)
+            return "Risposta"
+
+        fake_llm.chat_stream.side_effect = _stream
+
+        monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
+        monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
+        monkeypatch.setattr("docfinder.web.app._rag_llm", fake_llm)
+
+        resp = client.post(
+            "/rag/ask/stream",
+            json={"question": "clausole di rinnovo", "db": str(db_path)},
+        )
+        assert resp.status_code == 200
+        events = [
+            json.loads(line[6:]) for line in resp.text.splitlines() if line.startswith("data: ")
+        ]
+        kinds = [e["type"] for e in events]
+        assert kinds[0] == "status"
+        assert events[0]["state"] == "searching"
+        assert "sources" in kinds
+        tokens = [e["text"] for e in events if e["type"] == "token"]
+        assert tokens == ["Ri", "sposta"]
+        assert kinds[-1] == "done"
+        done = events[-1]
+        assert done["answer"] == "Risposta"
+        assert done["sources"]

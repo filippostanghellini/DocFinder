@@ -1263,9 +1263,7 @@ class TestNotes:
         store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
         try:
             doc_id = self._doc(store)
-            note_a = store.add_note(
-                doc_id, "nota A", embedding=_vec([1.0, 0.0, 0.0, 0.0])
-            )
+            note_a = store.add_note(doc_id, "nota A", embedding=_vec([1.0, 0.0, 0.0, 0.0]))
             store.add_note(doc_id, "nota B", embedding=_vec([0.0, 1.0, 0.0, 0.0]))
 
             hits = store.search_notes(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32"))
