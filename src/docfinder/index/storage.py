@@ -484,6 +484,92 @@ class SQLiteVectorStore:
         cur = self._conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
         return cur.rowcount > 0
 
+    # ── Document notes (post-its) ────────────────────────────────────────
+
+    def add_note(
+        self,
+        doc_id: int,
+        text: str,
+        *,
+        source: str = "manual",
+        prompt: str | None = None,
+        embedding: bytes | None = None,
+    ) -> int:
+        return self._conn.execute(
+            "INSERT INTO document_notes(document_id, text, source, prompt, embedding)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                doc_id,
+                text,
+                source,
+                prompt,
+                sqlite3.Binary(embedding) if embedding is not None else None,
+            ),
+        ).lastrowid
+
+    def list_notes(self, doc_id: int) -> List[dict]:
+        rows = self._conn.execute(
+            "SELECT id, text, source, prompt, created_at, updated_at"
+            " FROM document_notes WHERE document_id = ?"
+            " ORDER BY created_at DESC, id DESC",
+            (doc_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_note(self, note_id: int, text: str, *, embedding: bytes | None = None) -> bool:
+        cur = self._conn.execute(
+            "UPDATE document_notes SET text = ?, embedding = ?,"
+            " updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (
+                text,
+                sqlite3.Binary(embedding) if embedding is not None else None,
+                note_id,
+            ),
+        )
+        return cur.rowcount > 0
+
+    def delete_note(self, note_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM document_notes WHERE id = ?", (note_id,))
+        return cur.rowcount > 0
+
+    def search_notes(self, embedding: np.ndarray, *, top_k: int = 5) -> List[dict]:
+        """Cosine search over note embeddings, joined to their documents."""
+        query = np.asarray(embedding, dtype="float32")
+        rows = self._conn.execute(
+            """
+            SELECT n.id AS note_id, n.document_id, n.text,
+                   d.path AS path, d.title AS title, d.privacy AS privacy,
+                   n.embedding AS embedding
+            FROM document_notes n
+            JOIN documents d ON d.id = n.document_id
+            WHERE n.embedding IS NOT NULL
+            """
+        ).fetchall()
+        if not rows:
+            return []
+
+        embeddings = np.vstack([np.frombuffer(r["embedding"], dtype="float32") for r in rows])
+        stored_dim = embeddings.shape[1]
+        if stored_dim != query.size:
+            raise ValueError(
+                f"Note vectors have {stored_dim} dimensions but the current "
+                f"embedding model produces {query.size}."
+            )
+        scores = embeddings @ query
+        order = np.argsort(scores)[::-1][:top_k]
+        return [
+            {
+                "note_id": int(rows[i]["note_id"]),
+                "document_id": int(rows[i]["document_id"]),
+                "path": rows[i]["path"],
+                "title": rows[i]["title"],
+                "privacy": bool(rows[i]["privacy"]),
+                "text": rows[i]["text"],
+                "score": float(scores[i]),
+            }
+            for i in order
+        ]
+
     def upsert_document(
         self,
         document: DocumentMetadata,

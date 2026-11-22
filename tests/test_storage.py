@@ -1227,3 +1227,74 @@ class TestOrganization:
             assert store.delete_search(sid) is False
         finally:
             store.close()
+
+
+def _vec(values) -> bytes:
+    return sqlite3.Binary(np.asarray(values, dtype="float32").tobytes())
+
+
+class TestNotes:
+    """Document notes with embeddings and note search."""
+
+    def _doc(self, store, path="/tmp/a.pdf"):
+        return store.init_document(_make_doc(path, f"s-{path}"))[0]
+
+    def test_note_crud(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            note_id = store.add_note(doc_id, "Importante per Acme", source="manual")
+            notes = store.list_notes(doc_id)
+            assert len(notes) == 1
+            assert notes[0]["id"] == note_id
+            assert notes[0]["text"] == "Importante per Acme"
+            assert notes[0]["source"] == "manual"
+
+            store.update_note(note_id, "Importante per Acme: rinnovo 60gg")
+            assert store.list_notes(doc_id)[0]["text"] == "Importante per Acme: rinnovo 60gg"
+
+            assert store.delete_note(note_id) is True
+            assert store.list_notes(doc_id) == []
+            assert store.delete_note(note_id) is False
+        finally:
+            store.close()
+
+    def test_note_embedding_roundtrip_and_search(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            note_a = store.add_note(
+                doc_id, "nota A", embedding=_vec([1.0, 0.0, 0.0, 0.0])
+            )
+            store.add_note(doc_id, "nota B", embedding=_vec([0.0, 1.0, 0.0, 0.0]))
+
+            hits = store.search_notes(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32"))
+            assert hits[0]["note_id"] == note_a
+            assert hits[0]["score"] == pytest.approx(1.0, abs=1e-5)
+            assert hits[0]["document_id"] == doc_id
+            assert hits[0]["text"] == "nota A"
+        finally:
+            store.close()
+
+    def test_search_notes_skips_missing_embedding(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            store.add_note(doc_id, "senza embedding")
+            hits = store.search_notes(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32"))
+            assert hits == []
+        finally:
+            store.close()
+
+    def test_notes_deleted_with_document(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            store.add_note(doc_id, "nota")
+            store.delete_document(doc_id)
+            remaining = store.connection.execute(
+                "SELECT COUNT(*) AS n FROM document_notes"
+            ).fetchone()["n"]
+            assert remaining == 0
+        finally:
+            store.close()
