@@ -2319,56 +2319,28 @@
       <!-- ── Library (indexing + documents) ─────────────────────────────── -->
       <div id="documents-section" class="section" role="tabpanel">
         <header class="main-head">
-          <div><h1>Library</h1><p id="library-subtitle">Indexed documents · tags and notes</p></div>
+          <div><h1>Library</h1><p id="library-subtitle">0 documents · 0 tags</p></div>
           <div class="head-actions">
-            <button class="btn btn-secondary btn-sm" id="sync-now-btn" type="button">Sync now</button>
-            <button class="btn btn-primary btn-sm" id="new-collection-btn" type="button">＋ Tag</button>
+            <button id="cleanup-btn" class="btn btn-secondary btn-sm" title="Remove documents whose files no longer exist">
+              Clean up
+            </button>
+            <button id="new-collection-btn" class="btn btn-secondary btn-sm" type="button">＋ Tag</button>
+            <button id="open-index-modal-btn" class="btn btn-primary btn-sm" type="button">＋ Index folder</button>
           </div>
         </header>
 
-        <div class="index-panel" id="index-panel">
-          <div class="ix-head">
-            <span>Index</span>
-            <span class="ix-status"><span class="dot"></span><span id="sync-detail">Local index</span></span>
-          </div>
-          <div class="ix-folders" id="watched-folders"></div>
-          <form id="index-form" class="form-row">
-            <input id="index-path" type="text" class="form-input" placeholder="Add a folder to index…" required />
-            <button type="button" id="browse-btn" class="btn btn-secondary btn-sm" style="display:none;" title="Open the folder picker">Browse…</button>
-            <button type="submit" id="index-btn" class="btn btn-primary btn-sm">Index</button>
-            <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" title="Keep this folder in sync">Watch</button>
-            <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" title="Reprocess scanned PDFs with OCR">OCR scans</button>
-          </form>
-          <label class="checkbox-row" id="privacy-row" title="Files never leave this machine">
-            <input type="checkbox" id="index-privacy" />
-            <span>100% privacy — keep these files on this machine only</span>
-          </label>
-          <div id="privacy-note" class="setting-sub" style="display:none; color:var(--warning); margin-top:3px;">
-            100% privacy requires a local embedding model — switch it in Settings → Models &amp; Ollama.
-          </div>
-          <div id="folder-preview" class="folder-preview" style="display:none;"></div>
-          <div id="index-status"></div>
-          <div class="ix-sub">Watched folders stay up to date while the app is open; on launch it picks up changes made while it was closed.</div>
-        </div>
-
-        <div id="stats-container" class="stats-grid"></div>
-
-        <div class="lib-toolbar" id="lib-toolbar">
+        <div class="filters-row">
           <button type="button" class="chip active" data-lib-filter="all">All <span id="count-all"></span></button>
           <button type="button" class="chip" data-lib-filter="favorite">★ Favorites <span id="count-fav"></span></button>
           <span id="lib-collection-chips"></span>
           <button type="button" class="chip" data-lib-filter="notes">With notes <span id="count-notes"></span></button>
           <button type="button" class="chip" id="saved-search-chip" style="display:none;border-style:dashed"></button>
-          <span style="margin-left:auto"></span>
-          <label class="setting-sub" for="docs-privacy-filter">Privacy</label>
-          <select id="docs-privacy-filter" class="form-input" style="width:auto;min-height:26px;font-size:10px;padding:0 6px;">
-            <option value="all" selected>All</option>
-            <option value="private">100% privacy only</option>
-            <option value="normal">Without 100% privacy</option>
-          </select>
-          <button id="cleanup-btn" class="btn btn-ghost btn-sm" title="Removes documents whose files no longer exist">Clean up</button>
-          <button id="refresh-docs-btn" class="btn btn-ghost btn-sm" title="Reload the list">Refresh</button>
         </div>
+        <select id="docs-privacy-filter" style="display:none;">
+          <option value="all" selected>All</option>
+          <option value="private">100% privacy only</option>
+          <option value="normal">Without 100% privacy</option>
+        </select>
 
         <div id="bulk-actions" class="select-all-bar" style="display:none;">
           <label class="checkbox-row"><input type="checkbox" id="select-all-checkbox" /><span>All</span></label>
@@ -2681,6 +2653,48 @@
     </div>
 
     </div><!-- /app-shell -->
+
+    <!-- ── Index folder modal ──────────────────────────────────────────────── -->
+    <div id="index-folder-modal" class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <h3 class="modal-title" style="margin:0;">Index folder</h3>
+          <button type="button" class="preview-close" id="close-index-modal-btn">×</button>
+        </div>
+        <p class="modal-text">
+          Type or paste an absolute folder path, drag &amp; drop it here, or choose it from Finder.
+        </p>
+        <form id="index-form">
+          <div class="form-row">
+            <input id="index-path" type="text" class="form-input" placeholder="/Users/name/Documents/Folder…" required />
+            <button type="button" id="browse-btn" class="btn btn-secondary" title="Choose folder from Finder">Browse…</button>
+          </div>
+          <label class="checkbox-row" id="privacy-row" style="margin-top:12px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:9px;align-items:flex-start;">
+            <input type="checkbox" id="index-privacy" style="margin-top:3px;" />
+            <span>
+              <strong style="display:block;color:var(--text-0);">100% Local (Full privacy)</strong>
+              <span style="font-size:11.5px;color:var(--text-2);">Indexed files never leave this Mac: requires a local embedding model and blocks remote LLMs.</span>
+            </span>
+          </label>
+          <div id="privacy-note" style="display:none; font-size:0.78rem; color:var(--warning); margin-top:0.4rem;">
+            100% Local requires a local embedding model &mdash; switch it in Settings &rarr; Models &amp; Ollama.
+          </div>
+          <div id="folder-preview" class="folder-preview" style="display:none;"></div>
+          <div id="index-status" style="margin-top:0.5rem;"></div>
+          <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+            <span style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" title="Keep this folder in sync">Watch</button>
+              <button type="button" id="sync-now-btn" class="btn btn-secondary btn-sm" type="button">Sync now</button>
+              <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" title="Reprocess scanned PDFs with OCR">OCR scans</button>
+            </span>
+            <span style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-secondary" id="cancel-index-modal-btn">Close</button>
+              <button type="submit" id="index-btn" class="btn btn-primary">Start indexing</button>
+            </span>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- ── Hotkey capture modal ─────────────────────────────────────────────── -->
     <div id="hotkey-modal" class="modal-overlay" role="dialog" aria-modal="true">
@@ -3370,7 +3384,6 @@
 
       // ── Documents management ─────────────────────────────────────────────
       const docsContainer   = document.getElementById('documents-container');
-      const statsContainer  = document.getElementById('stats-container');
       const bulkActions     = document.getElementById('bulk-actions');
       const selectAllCb     = document.getElementById('select-all-checkbox');
       const deleteSelectedBtn = document.getElementById('delete-selected-btn');
@@ -3388,19 +3401,7 @@
 
           cachedDocuments = data.documents;
 
-          statsContainer.innerHTML = `
-            <div class="stat-card">
-              <div class="stat-value">${data.stats.document_count}</div>
-              <div class="stat-label">Documents</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">${data.stats.chunk_count.toLocaleString()}</div>
-              <div class="stat-label">Chunks</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">${formatSize(data.stats.total_size_bytes)}</div>
-              <div class="stat-label">Size</div>
-            </div>`;
+          
 
           renderDocuments();
         } catch (err) {
@@ -3442,7 +3443,7 @@
             <div class="empty-state">
               <div class="icon">📄</div>
               <p>No indexed documents yet</p>
-              <p class="setting-sub" style="margin-top:3px;">Add a folder above to get started.</p>
+              <p class="setting-sub" style="margin-top:3px;">Click <strong>Index folder</strong> to add your documents.</p>
             </div>`;
           return;
         }
@@ -3456,7 +3457,7 @@
           return;
         }
 
-        bulkActions.style.display = 'flex';
+        bulkActions.style.display = selectedDocIds.size > 0 ? 'flex' : 'none';
         selectedDocIds.clear();
         updateSelectedCount();
 
@@ -3476,7 +3477,6 @@
                   <button class="star-btn ${doc.favorite ? 'on' : ''}" data-fav="${doc.id}" title="Favorite">★</button>
                   ${escHtml(doc.title || '—')}${shield}${noteBadge}
                 </div>
-                <div class="doc-path" title="${escHtml(doc.path)}">${escHtml(doc.path)}</div>
               </td>
               <td>
                 <span class="coll-chip" data-doc="${doc.id}">
@@ -3558,6 +3558,8 @@
         set('count-notes', cachedDocuments.filter(d => (d.note_count || 0) > 0).length);
         set('sidebar-doc-count', cachedDocuments.length);
         set('sync-sub', `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'}`);
+        const libSub = document.getElementById('library-subtitle');
+        if (libSub) libSub.textContent = `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'} · ${collectionsCache.length} tag${collectionsCache.length === 1 ? '' : 's'}`;
       }
 
       function updateSelectedCount() {
@@ -3645,8 +3647,6 @@
           if (data.removed_count > 0) loadDocuments();
         } catch (err) { showToast(err.message, 'error'); }
       });
-
-      document.getElementById('refresh-docs-btn').addEventListener('click', loadDocuments);
 
       // ── Settings ─────────────────────────────────────────────────────────
       const isMac = navigator.platform.toLowerCase().includes('mac') || navigator.userAgent.includes('Macintosh');
@@ -4366,6 +4366,16 @@
           browseBtn.disabled = false;
         }
       });
+
+      const indexModal = document.getElementById('index-folder-modal');
+      document.getElementById('open-index-modal-btn').addEventListener('click', () => {
+        indexModal.classList.add('active');
+        setTimeout(() => document.getElementById('index-path').focus(), 40);
+      });
+      const closeIndexModal = () => indexModal.classList.remove('active');
+      document.getElementById('close-index-modal-btn').addEventListener('click', closeIndexModal);
+      document.getElementById('cancel-index-modal-btn').addEventListener('click', closeIndexModal);
+      indexModal.addEventListener('click', e => { if (e.target === indexModal) closeIndexModal(); });
 
       // ── Chat panel ────────────────────────────────────────────────────────
       const chatPanel    = document.getElementById('chat-panel');
@@ -5291,7 +5301,7 @@
       fetch(`${apiBase}/settings`).then(r => r.json()).then(s => {
         applyTheme(s.theme || 'system');
         const chip = document.getElementById('ask-model-chip');
-        if (chip) chip.textContent = s.rag_model || 'Modello locale';
+        if (chip) chip.textContent = s.rag_model || 'Local model';
       }).catch(() => applyTheme('system'));
 
       document.querySelectorAll('[data-lib-filter]').forEach(el => {
