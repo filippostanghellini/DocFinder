@@ -1959,22 +1959,212 @@
         main { padding: 16px; height: auto; }
       }
     </style>
+    <style>
+      /* ── Approved 3-pane skin ─────────────────────────────────────────── */
+      html, html[data-theme="light"] {
+        --primary: #5448e8;
+        --primary-hover: #4438d4;
+        --primary-light: #eef0ff;
+        --primary-glow: rgba(84, 72, 232, .22);
+        --bg-0: #f3f4f7;
+        --bg-1: #ffffff;
+        --bg-2: #f5f6f9;
+        --bg-3: #eef0f6;
+        --text-0: #14161f;
+        --text-1: #3b4054;
+        --text-2: #6e748a;
+        --text-3: #9aa0b4;
+        --border: #e6e8ef;
+        --border-subtle: #f0f1f5;
+        color-scheme: light;
+      }
+      body { font-size: 13.5px; line-height: 1.45; background: var(--bg-1); }
+
+      .app-shell { grid-template-columns: 232px minmax(0, 1fr); background: var(--bg-1); }
+      .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr) 334px; }
+      .app-shell.preview-open #preview-drawer { display: flex; }
+      #preview-drawer {
+        display: none; position: static; width: auto; height: auto;
+        transform: none; box-shadow: none; z-index: auto;
+        border-left: 1px solid var(--border); background: var(--bg-0);
+      }
+      #preview-drawer.open { transform: none; }
+
+      /* Sidebar */
+      .sidebar { background: var(--bg-0); padding: 16px 12px 14px; gap: 2px; overflow-y: auto; }
+      .sidebar .brand {
+        display: flex; align-items: center; gap: 9px;
+        padding: 2px 8px 14px; font-size: 15px; font-weight: 700;
+        letter-spacing: -0.02em; color: var(--text-0);
+      }
+      .brand-icon {
+        width: 24px; height: 24px; border-radius: 6px;
+        background: var(--primary-light); color: var(--primary);
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .sidebar-new-chat {
+        display: flex; align-items: center; justify-content: space-between;
+        width: 100%; min-height: 34px; padding: 0 11px; margin-bottom: 12px;
+        border-radius: 9px; font-size: 13px; font-weight: 500;
+        box-shadow: 0 2px 8px rgba(84, 72, 232, .25);
+      }
+      .sidebar-new-chat kbd {
+        background: rgba(255,255,255,.18); color: #fff;
+        border-radius: 5px; padding: 1px 6px; font-size: 11px; font-family: inherit;
+      }
+      .sidebar .tab {
+        min-height: 36px; padding: 7px 10px; border-radius: 8px;
+        font-size: 13px; font-weight: 500; color: var(--text-1);
+      }
+      .sidebar .tab.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+      .sidebar .tab kbd, .sidebar .tab .tab-count {
+        margin-left: auto; font-size: 11px; font-weight: 500;
+        color: var(--text-3); background: var(--bg-1);
+        padding: 1px 6px; border-radius: 5px; font-family: inherit;
+      }
+      .sidebar .tab.active kbd { background: rgba(84, 72, 232, .12); color: var(--primary); }
+      .sidebar-label {
+        margin: 18px 10px 6px; font-size: 10.5px; font-weight: 600;
+        letter-spacing: .07em; color: var(--text-3);
+      }
+      .sidebar-label button {
+        border: 0; background: transparent; color: var(--text-2);
+        font-size: 14px; cursor: pointer; padding: 2px 5px; border-radius: 4px;
+      }
+      .sidebar-collection { min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
+      .sidebar-collection .count { font-size: 11px; }
+      .sidebar-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+      .sync-card {
+        background: var(--bg-1); border: 1px solid var(--border);
+        border-radius: 10px; padding: 9px 11px;
+        font-size: 12px; color: var(--text-2);
+      }
+      .sync-card .sync-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text-0); }
+      .sync-card .sync-title .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+      .sync-card .sync-sub { padding-left: 14px; font-size: 11.5px; color: var(--text-2); }
+
+      /* Main */
+      main { padding: 20px 28px; }
+      .main-head { padding-bottom: 14px; margin-bottom: 14px; flex-wrap: nowrap; }
+      .main-head > div:first-child { min-width: 0; }
+      .main-head h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .head-actions { flex: 0 0 auto; }
+      .main-head h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.025em; }
+      .main-head p { font-size: 12.5px; margin-top: 2px; }
+      .head-chip {
+        font-size: 12px; padding: 5px 11px; border-radius: 999px;
+        background: var(--bg-1); color: var(--text-1);
+      }
+      .btn { min-height: 30px; padding: 0 12px; font-size: 12.5px; border-radius: 8px; }
+      .btn-sm { min-height: 28px; padding: 0 10px; font-size: 12px; }
+      .btn-secondary { background: var(--bg-1); border-color: var(--border); color: var(--text-1); }
+      .chip { font-size: 12px; padding: 4px 11px; }
+
+      /* Ask */
+      .ask-wrap { max-width: none; }
+      .ask-empty { padding: 40px 8px; text-align: center; }
+      .ask-empty-title { font-size: 14px; font-weight: 600; color: var(--text-0); }
+      .ask-empty-sub { font-size: 12.5px; color: var(--text-2); margin-top: 4px; }
+      .ask-log { display: flex; flex-direction: column; gap: 18px; padding: 8px 0 20px; }
+      .ask-question {
+        align-self: flex-end; max-width: 75%;
+        background: var(--primary-light); border: 0;
+        border-radius: 16px; padding: 10px 16px; font-size: 13.5px;
+      }
+      .ask-answer-head { font-size: 12px; margin-bottom: 8px; }
+      .ask-answer-text {
+        font-family: "Iowan Old Style", "Charter", Georgia, serif;
+        font-size: 15.5px; line-height: 1.62; color: var(--text-0);
+      }
+      .ask-answer-text p { margin: 0 0 10px; }
+      .ask-answer-text p:last-child { margin-bottom: 0; }
+      .ask-answer-text ul, .ask-answer-text ol { margin: 6px 0 10px 20px; }
+      .ask-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+      .ask-answer-text .ask-sources {
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+        font-size: 12px; line-height: 1.45; color: var(--text-0);
+      }
+      .ask-source {
+        display: flex; flex-direction: column; gap: 5px;
+        border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+        background: var(--bg-1); text-align: left; font: inherit; cursor: pointer;
+      }
+      .ask-source:hover { border-color: #c9c7fa; box-shadow: 0 3px 10px rgba(84, 72, 232, .08); }
+      .src-name { font-size: 13px; font-weight: 600; color: var(--text-0); }
+      .src-meta { font-size: 11.5px; color: var(--text-2); }
+      .src-snip { font-size: 12px; color: var(--text-1); line-height: 1.45; }
+      .src-note { align-self: flex-start; }
+      .ask-composer {
+        border: 1px solid #d5d8e2; border-radius: 14px; padding: 10px 12px;
+        background: var(--bg-1); box-shadow: 0 2px 10px rgba(20, 22, 31, .04);
+      }
+      .ask-composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+      .ask-composer input {
+        border: 0; padding: 0; background: transparent; font-size: 13.5px; min-height: 24px;
+      }
+      .ask-composer input:focus { box-shadow: none; border: 0; }
+      .ask-trace { font-size: 10.5px; }
+
+      /* Search */
+      .searchbar {
+        border: 1px solid #d5d8e2; border-radius: 14px; padding: 10px 14px;
+        background: var(--bg-1); box-shadow: 0 2px 10px rgba(20, 22, 31, .04);
+      }
+      .searchbar input { font-size: 13.5px; }
+      .filters-row { gap: 6px; margin: 12px 0; }
+      .result-row { border-radius: 10px; padding: 12px; gap: 12px; }
+      .res-title { font-size: 13px; }
+      .res-meta { font-size: 11.5px; }
+      .res-snip { font-size: 12px; line-height: 1.45; }
+      .res-actions { font-size: 11.5px; gap: 12px; }
+      .res-score { font-size: 11px; }
+
+      /* Library */
+      #documents-section { overflow: auto; }
+      .index-panel { background: var(--bg-1); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+      .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
+      .stat-card { border-radius: 10px; padding: 12px; background: var(--bg-2); text-align: center; }
+      .stat-value { font-size: 20px; font-weight: 700; color: var(--primary); }
+      .stat-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); }
+      .documents-table { font-size: 13px; }
+      .documents-table th { font-size: 10.5px; padding: 9px 16px; }
+      .documents-table td { padding: 11px 16px; }
+
+      /* Settings: vertical stack */
+      #settings-section.active {
+        display: block !important; grid-template-columns: none !important;
+        overflow-y: auto; padding-bottom: 28px;
+      }
+      #settings-section .card { margin-bottom: 16px; padding: 16px 18px; border-radius: 12px; }
+      #settings-section .card-title { font-size: 14px; }
+      #settings-section .card:first-child { grid-column: auto; }
+
+      /* Preview rail */
+      #preview-drawer .preview-head { padding: 14px 16px; font-size: 12.5px; font-weight: 600; color: var(--text-1); }
+      #preview-drawer .preview-body { padding: 18px; gap: 14px; }
+      #preview-drawer .preview-page {
+        border-radius: 10px; box-shadow: 0 6px 20px rgba(20, 22, 31, .07);
+      }
+      #preview-drawer .preview-text {
+        font-size: 12px; line-height: 1.6; max-height: none;
+        background: var(--bg-1); border: 1px solid var(--border);
+        border-radius: 10px; padding: 16px;
+      }
+      #preview-drawer .preview-foot {
+        padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      }
+      #preview-drawer .preview-foot .btn { min-height: 32px; justify-content: center; }
+      .postit { border-radius: 10px; padding: 12px 14px; box-shadow: none; }
+
+      @media (max-width: 980px) {
+        .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr); }
+        .app-shell.preview-open #preview-drawer { display: none; }
+      }
+    </style>
   </head>
   <body>
     <!-- ── Spotlight overlay ──────────────────────────────────────────────── -->
     <!-- ── Preview drawer ─────────────────────────────────────────────────── -->
-    <div id="preview-drawer" role="dialog" aria-label="Document preview" aria-hidden="true">
-      <div class="preview-head">
-        <span id="preview-title">Preview</span>
-        <button class="btn btn-secondary btn-sm" id="preview-close" type="button">×</button>
-      </div>
-      <div class="preview-body" id="preview-body"></div>
-      <div class="preview-foot">
-        <button class="btn btn-secondary btn-sm" id="preview-open-file" type="button">Open file</button>
-        <button class="btn btn-secondary btn-sm" id="preview-reveal" type="button">In Finder</button>
-      </div>
-    </div>
-
     <div id="spotlight-overlay" role="dialog" aria-modal="true" aria-label="Quick Search">
       <div class="spotlight-box">
         <div class="spotlight-search-bar">
@@ -2023,29 +2213,42 @@
 
     <div class="app-shell">
       <aside class="sidebar" aria-label="Navigation">
+        <div class="brand">
+          <span class="brand-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M2 6c3-2 6-2 9 0s6 2 9 0"/><path d="M2 12c3-2 6-2 9 0s6 2 9 0"/><path d="M2 18c3-2 6-2 9 0s6 2 9 0"/>
+            </svg>
+          </span>
+          DocFinder
+        </div>
+        <button class="btn btn-primary sidebar-new-chat" id="sidebar-new-chat" type="button">
+          <span>＋ New chat</span><kbd>⌘N</kbd>
+        </button>
         <button class="tab active" data-tab="ask" role="tab" aria-selected="true">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l2-5.4a8.4 8.4 0 1 1 16-4.1Z" stroke="currentColor" stroke-width="1.4" transform="scale(0.7) translate(1,1)"/></svg>
-          Ask
+          <span class="tab-label">Ask</span><kbd>⌘1</kbd>
         </button>
         <button class="tab" data-tab="search" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          Search
+          <span class="tab-label">Search</span><kbd>⌘2</kbd>
         </button>
         <button class="tab" data-tab="documents" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-          Library
-        </button>
-        <button class="tab" data-tab="settings" role="tab" aria-selected="false">
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-          Settings
+          <span class="tab-label">Library</span><span class="tab-count" id="sidebar-doc-count">0</span>
         </button>
 
         <div class="sidebar-label">Tags <button id="sidebar-new-collection" aria-label="New tag">＋</button></div>
         <div id="sidebar-collections"></div>
 
-        <div class="sync-card" id="sync-status">
-          <span class="dot"></span>
-          <span id="sync-status-text">Local index</span>
+        <div class="sidebar-bottom">
+          <div class="sync-card" id="sync-status">
+            <div class="sync-title"><span class="dot"></span><span id="sync-status-text">Index up to date</span></div>
+            <div class="sync-sub" id="sync-sub">0 documents</div>
+          </div>
+          <button class="tab" data-tab="settings" role="tab" aria-selected="false">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span class="tab-label">Settings</span>
+          </button>
         </div>
       </aside>
 
@@ -2060,7 +2263,12 @@
           </div>
         </header>
         <div class="ask-wrap">
-          <div class="ask-log" id="ask-log" aria-live="polite"></div>
+          <div class="ask-log" id="ask-log" aria-live="polite">
+            <div class="ask-empty" id="ask-empty">
+              <p class="ask-empty-title">Ask a question about your documents</p>
+              <p class="ask-empty-sub">DocFinder retrieves the most relevant passages from your library and answers with cited sources.</p>
+            </div>
+          </div>
           <form class="ask-composer" id="ask-form">
             <input id="ask-input" type="text" placeholder="Ask a question across your library…" autocomplete="off" />
             <button type="submit" class="btn btn-primary" id="ask-btn">Ask</button>
@@ -2459,6 +2667,19 @@
 
       </div>
     </main>
+
+    <div id="preview-drawer" role="dialog" aria-label="Document preview" aria-hidden="true">
+      <div class="preview-head">
+        <span id="preview-title">Preview</span>
+        <button class="btn btn-secondary btn-sm" id="preview-close" type="button">×</button>
+      </div>
+      <div class="preview-body" id="preview-body"></div>
+      <div class="preview-foot">
+        <button class="btn btn-secondary btn-sm" id="preview-open-file" type="button">Open file</button>
+        <button class="btn btn-secondary btn-sm" id="preview-reveal" type="button">In Finder</button>
+      </div>
+    </div>
+
     </div><!-- /app-shell -->
 
     <!-- ── Hotkey capture modal ─────────────────────────────────────────────── -->
@@ -3335,6 +3556,8 @@
         set('count-all', cachedDocuments.length);
         set('count-fav', cachedDocuments.filter(d => d.favorite).length);
         set('count-notes', cachedDocuments.filter(d => (d.note_count || 0) > 0).length);
+        set('sidebar-doc-count', cachedDocuments.length);
+        set('sync-sub', `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'}`);
       }
 
       function updateSelectedCount() {
@@ -4384,6 +4607,7 @@
         if (!question || askBusy) return;
         askBusy = true;
         askTrace.textContent = '';
+        document.getElementById('ask-empty')?.remove();
         askLog.insertAdjacentHTML('beforeend',
           `<div class="ask-question">${escHtml(question)}</div>`);
         const statusId = 'ask-status-' + Date.now();
@@ -4422,7 +4646,6 @@
               window._lastAskSources = ev.sources || [];
               statusEl.innerHTML = askStatusRow('reading', 'Reading passages…',
                 `${ev.sources.length} source(s) · ${ev.confident ? 'relevance ok' : 'low relevance'}`);
-              renderAskSources(statusEl, ev.sources);
             } else if (ev.type === 'token') {
               if (!answerEl) {
                 statusEl.remove();
@@ -4492,6 +4715,7 @@
       function closePreview() {
         drawer.classList.remove('open');
         drawer.setAttribute('aria-hidden', 'true');
+        document.querySelector('.app-shell').classList.remove('preview-open');
       }
       document.getElementById('preview-close').addEventListener('click', closePreview);
       document.addEventListener('keydown', e => { if (e.key === 'Escape') closePreview(); });
@@ -4516,6 +4740,7 @@
           previewNotesHtml(docId);
         drawer.classList.add('open');
         drawer.setAttribute('aria-hidden', 'false');
+        document.querySelector('.app-shell').classList.add('preview-open');
         await loadPreviewNotes(docId);
       }
 
@@ -4629,6 +4854,7 @@
         drawerTitle.textContent = (src && (src.title || src.path)) || 'Preview';
         drawer.classList.add('open');
         drawer.setAttribute('aria-hidden', 'false');
+        document.querySelector('.app-shell').classList.add('preview-open');
         if (src && src.kind === 'note') {
           drawerPath = src.path;
           drawerBody.innerHTML = `<div class="postit">
@@ -4993,12 +5219,12 @@
           const detail = document.getElementById('sync-detail');
           if (detail) {
             detail.textContent = watchedFolders.length
-              ? `${watchedFolders.length} cartelle · ${data.pending} in coda`
+              ? `${watchedFolders.length} folders · ${data.pending} queued`
               : 'No watched folders';
           }
           const side = document.getElementById('sync-status-text');
           if (side) side.textContent = watchedFolders.length
-            ? `${watchedFolders.length} watched folders` : 'Local index';
+            ? `${watchedFolders.length} watched folders` : 'Index up to date';
           const holder = document.getElementById('watched-folders');
           if (holder) {
             holder.innerHTML = watchedFolders.map(folder =>
@@ -5191,15 +5417,31 @@
         } catch (err) { showToast(err.message, 'error'); }
       });
 
-      document.getElementById('ask-new-btn').addEventListener('click', () => {
-        document.getElementById('ask-log').innerHTML = '';
+      function newChat() {
+        document.getElementById('ask-log').innerHTML = `
+          <div class="ask-empty" id="ask-empty">
+            <p class="ask-empty-title">Ask a question about your documents</p>
+            <p class="ask-empty-sub">DocFinder retrieves the most relevant passages from your library and answers with cited sources.</p>
+          </div>`;
         document.getElementById('ask-trace').textContent = '';
+        document.querySelector('[data-tab="ask"]').click();
         document.getElementById('ask-input').focus();
+      }
+      document.getElementById('ask-new-btn').addEventListener('click', newChat);
+      document.getElementById('sidebar-new-chat').addEventListener('click', newChat);
+
+      // ⌘1 Ask · ⌘2 Search · ⌘N New chat
+      document.addEventListener('keydown', e => {
+        if (!(e.metaKey || e.ctrlKey)) return;
+        if (e.key === '1') { e.preventDefault(); document.querySelector('[data-tab="ask"]').click(); document.getElementById('ask-input').focus(); }
+        else if (e.key === '2') { e.preventDefault(); document.querySelector('[data-tab="search"]').click(); setTimeout(() => document.getElementById('query').focus(), 40); }
+        else if (e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
       });
 
       loadCollections();
       loadSyncStatus();
       loadSavedSearches();
+      loadDocuments();
       setInterval(loadSyncStatus, 5000);
 
       // ── Spotlight overlay ─────────────────────────────────────────────────
