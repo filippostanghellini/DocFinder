@@ -82,11 +82,11 @@ class RAGAnswer:
 
 
 _NO_RESULTS_ANSWER = (
-    "Non ho trovato documenti pertinenti per la tua domanda nella libreria indicizzata."
+    "I couldn't find documents relevant to your question in the indexed library."
 )
 _LOW_CONFIDENCE_ANSWER = (
-    "Non ho trovato passaggi abbastanza pertinenti per rispondere. "
-    "Ecco i più vicini: puoi aprirli o provare a riformulare la domanda."
+    "I couldn't find passages relevant enough to answer. "
+    "Here are the closest ones: you can open them or try rephrasing the question."
 )
 
 

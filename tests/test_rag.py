@@ -713,7 +713,7 @@ class TestRagAnswer:
             out = engine.answer("argomento non presente")
 
             assert out.confident is False
-            assert "non ho trovato" in out.answer.lower()
+            assert "couldn't find" in out.answer.lower()
             assert len(out.sources) == 2
             engine.llm.chat.assert_not_called()
         finally:
