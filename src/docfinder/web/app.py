@@ -1551,6 +1551,43 @@ async def spotlight_hide() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _pick_folder_native() -> str | None:
+    """Open a native OS folder picker dialog and return the selected path, or None."""
+    if sys.platform == "darwin":
+        script = (
+            'POSIX path of (choose folder with prompt '
+            '"Select a folder to index in DocFinder:")'
+        )
+        proc = subprocess.run(
+            ["/usr/bin/osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip().rstrip("/")
+        return None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        chosen = filedialog.askdirectory(title="Select folder to index")
+        root.destroy()
+        return chosen or None
+    except Exception:
+        return None
+
+
+@app.post("/index/pick-folder")
+async def pick_index_folder() -> dict[str, str | None]:
+    """Open a native folder picker from the local server (works in web & desktop modes)."""
+    chosen = await asyncio.to_thread(_pick_folder_native)
+    return {"path": chosen}
+
+
 @app.get("/documents")
 async def list_documents(db: Path | None = None) -> dict[str, Any]:
     """List all indexed documents in the database."""

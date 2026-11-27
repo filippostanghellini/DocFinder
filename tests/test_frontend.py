@@ -139,7 +139,9 @@ class TestShellV3:
 class TestSecurityAndCitations:
     def test_ask_answer_is_escaped_before_innerhtml(self) -> None:
         t = _load_template("index.html")
-        assert "citeChips(escHtml(answerText))" in t
+        assert "renderMarkdown(answerText)" in t
+        # Markdown output is built from escaped lines, so model output can't inject HTML.
+        assert "let s = escHtml(line);" in t
 
     def test_citations_use_the_real_chunk_index(self) -> None:
         t = _load_template("index.html")

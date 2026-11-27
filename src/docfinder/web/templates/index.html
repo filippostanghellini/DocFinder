@@ -249,6 +249,21 @@
         flex-shrink: 0;
       }
       .spotlight-search-icon { color: var(--text-3); flex-shrink: 0; }
+      .spotlight-esc-kbd {
+        font-size: 11px; color: var(--text-3);
+        background: var(--bg-2); border: 1px solid var(--border);
+        padding: 2px 6px; border-radius: 5px; cursor: pointer; font-family: inherit;
+      }
+      #spotlight-results .spot-item {
+        display: flex; align-items: center; gap: 12px;
+        padding: 9px 12px; border-radius: 9px; cursor: pointer;
+      }
+      #spotlight-results .spot-item.active,
+      #spotlight-results .spot-item:hover { background: var(--primary-light); }
+      #spotlight-results .spot-body { flex: 1; min-width: 0; }
+      #spotlight-results .spot-title { font-size: 13px; font-weight: 600; color: var(--text-0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #spotlight-results .spot-sub { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #spotlight-results .spot-key { margin-left: auto; font-size: 11px; color: var(--text-3); flex-shrink: 0; }
 
       #spotlight-input {
         flex: 1;
@@ -264,15 +279,15 @@
       #spotlight-input::placeholder { color: var(--text-3); }
 
       .spotlight-spinner {
-        width: 14px; height: 14px;
-        border: 2px solid var(--border);
-        border-top-color: var(--primary);
-        border-radius: 50%;
-        animation: spin 0.7s linear infinite;
+        width: 16px; height: 16px;
+        color: var(--primary);
         flex-shrink: 0;
         display: none;
       }
-      .spotlight-spinner.active { display: block; }
+      .spotlight-spinner.active { display: inline-flex; }
+      .spotlight-spinner path { animation: wvBreathe 1.15s ease-in-out infinite; }
+      .spotlight-spinner path:nth-child(2) { animation-delay: 0.16s; }
+      .spotlight-spinner path:nth-child(3) { animation-delay: 0.32s; }
 
       #spotlight-results {
         overflow-y: auto;
@@ -951,6 +966,7 @@
 
       .documents-table tbody tr {
         transition: background var(--transition);
+        cursor: pointer;
       }
 
       .documents-table tbody tr:hover td { background: var(--bg-2); }
@@ -1420,6 +1436,47 @@
       }
       .sidebar-collection:hover { color: var(--text-0); background: var(--bg-2); }
       .sidebar-collection .count { margin-left: auto; font-size: 0.68rem; color: var(--text-3); }
+      .sidebar-collection .tag-dot {
+        width: 8px; height: 8px; border-radius: 50%; background: #9aa0b4; flex-shrink: 0; cursor: pointer;
+      }
+      .sidebar-collection:hover .tag-dot { transform: scale(1.15); }
+
+      /* Inline tag editor + preset colors */
+      .tag-inline-editor {
+        display: flex; flex-direction: column; gap: 6px;
+        padding: 7px 9px; margin: 0 2px 3px;
+        border: 1px solid var(--primary-light);
+        border-radius: var(--radius-sm);
+        background: var(--bg-1);
+      }
+      .tag-inline-top { display: flex; align-items: center; gap: 7px; }
+      .tag-inline-top .tag-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+      .tag-inline-input {
+        flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+        font: inherit; font-size: 12.5px; color: var(--text-0);
+      }
+      .tag-color-palette { display: flex; gap: 6px; padding-left: 2px; }
+      .tag-swatch {
+        width: 12px; height: 12px; border-radius: 50%; padding: 0;
+        border: 1.5px solid transparent; cursor: pointer;
+      }
+      .tag-swatch:hover { transform: scale(1.15); }
+      .tag-swatch.selected { border-color: var(--text-0); transform: scale(1.12); }
+
+      .tag-ctx-menu {
+        position: fixed; z-index: 9999; display: none;
+        min-width: 150px; padding: 4px;
+        background: var(--bg-1); border: 1px solid var(--border);
+        border-radius: 9px; box-shadow: var(--shadow-xl);
+      }
+      .tag-ctx-menu.open { display: block; }
+      .tag-ctx-item {
+        width: 100%; padding: 6px 10px; border: 0; border-radius: 6px;
+        background: transparent; text-align: left; font: inherit; font-size: 12px;
+        color: var(--text-0); cursor: pointer;
+      }
+      .tag-ctx-item:hover { background: var(--bg-2); }
+      .tag-ctx-item.danger { color: var(--danger); }
       .sidebar .sync-card {
         margin-top: 0.9rem;
         border: 1px solid var(--border);
@@ -1458,6 +1515,31 @@
       .ask-answer { max-width: 100%; }
       .ask-answer-head { display: flex; align-items: center; gap: 0.45rem; font-size: 0.74rem; font-weight: 600; color: var(--text-2); margin-bottom: 0.4rem; }
       .ask-answer-text { font-size: 0.98rem; line-height: 1.65; }
+      .ask-answer-text p { margin: 0 0 8px; }
+      .ask-answer-text p:last-child { margin-bottom: 0; }
+      .ask-answer-text h1, .ask-answer-text h2, .ask-answer-text h3, .ask-answer-text h4 {
+        font-size: 13px; font-weight: 650; margin: 10px 0 5px; line-height: 1.35;
+      }
+      .ask-answer-text ul, .ask-answer-text ol { margin: 4px 0 8px 18px; }
+      .ask-answer-text li { margin-bottom: 3px; }
+      .ask-answer-text code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px; background: var(--bg-2); border: 1px solid var(--border);
+        border-radius: 4px; padding: 0 4px;
+      }
+      .ask-answer-text pre {
+        background: #181a24; color: #f3f4f6; padding: 8px 10px; border-radius: 6px;
+        overflow-x: auto; margin: 6px 0 8px; font-size: 11.5px; line-height: 1.5;
+      }
+      .ask-answer-text pre code { background: none; border: none; padding: 0; color: inherit; }
+      .ask-answer-text blockquote {
+        background: var(--bg-2); border-left: 3px solid var(--primary);
+        border-radius: 5px; padding: 7px 10px; margin: 6px 0 8px;
+        font-size: 12px; color: var(--text-1);
+      }
+      .ask-answer-text table { width: 100%; border-collapse: collapse; margin: 6px 0 8px; font-size: 11.5px; }
+      .ask-answer-text th, .ask-answer-text td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+      .ask-answer-text th { background: var(--bg-2); font-weight: 600; }
       .ask-cite {
         display: inline-grid; place-items: center;
         min-width: 17px; height: 17px; padding: 0 4px; margin: 0 1px;
@@ -1793,13 +1875,26 @@
       .results-head { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
       .result-row { display: flex; gap: 10px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; background: var(--bg-1); }
       .result-row.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+      .file-badge {
+        display: inline-flex; align-items: center; justify-content: center; align-self: flex-start;
+        min-width: 38px; padding: 2px 6px; border-radius: 5px;
+        font-size: 9px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+        background: var(--bg-2); color: var(--text-2); flex-shrink: 0;
+      }
+      .file-badge.pdf   { background: #fdecec; color: #c93b3b; }
+      .file-badge.doc   { background: #eaf1ff; color: #2b5fd9; }
+      .file-badge.audio { background: #fff4df; color: #b86b11; }
+      .file-badge.mail  { background: #f1ebff; color: #6b3fd9; }
+      .file-badge.md    { background: #e9f7ef; color: #1d7f4e; }
       .res-body { flex: 1; min-width: 0; }
       .res-top { display: flex; align-items: center; gap: 7px; }
       .res-title { font-size: 12px; font-weight: 600; color: var(--text-0); }
       .res-meta { font-size: 9.5px; color: var(--text-3); margin-top: 2px; }
       .res-snip { font-size: 10.5px; color: var(--text-2); line-height: 1.5; margin-top: 5px; }
       .res-snip mark { background: var(--mark, #fef3c7); color: inherit; border-radius: 2px; padding: 0 2px; }
-      .res-actions { display: flex; gap: 10px; margin-top: 7px; font-size: 9px; font-weight: 600; color: var(--primary); }
+      .res-actions { display: flex; gap: 10px; margin-top: 7px; font-size: 9px; font-weight: 600; color: var(--primary); align-items: center; flex-wrap: wrap; }
+      .res-actions .ask-doc-link { display: inline-flex; align-items: center; gap: 4px; }
+      .res-actions .ask-doc-link svg { width: 11px; height: 11px; }
       .res-score { font-size: 9px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 
       /* Library */
@@ -1873,15 +1968,15 @@
   <body>
     <!-- ── Spotlight overlay ──────────────────────────────────────────────── -->
     <!-- ── Preview drawer ─────────────────────────────────────────────────── -->
-    <div id="preview-drawer" role="dialog" aria-label="Anteprima documento" aria-hidden="true">
+    <div id="preview-drawer" role="dialog" aria-label="Document preview" aria-hidden="true">
       <div class="preview-head">
-        <span id="preview-title">Anteprima</span>
+        <span id="preview-title">Preview</span>
         <button class="btn btn-secondary btn-sm" id="preview-close" type="button">×</button>
       </div>
       <div class="preview-body" id="preview-body"></div>
       <div class="preview-foot">
-        <button class="btn btn-secondary btn-sm" id="preview-open-file" type="button">Apri file</button>
-        <button class="btn btn-secondary btn-sm" id="preview-reveal" type="button">Mostra nel Finder</button>
+        <button class="btn btn-secondary btn-sm" id="preview-open-file" type="button">Open file</button>
+        <button class="btn btn-secondary btn-sm" id="preview-reveal" type="button">In Finder</button>
       </div>
     </div>
 
@@ -1889,21 +1984,31 @@
       <div class="spotlight-box">
         <div class="spotlight-search-bar">
           <span class="spotlight-search-icon">
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
-              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/>
             </svg>
           </span>
-          <input id="spotlight-input" type="text" placeholder="Search your documents… (min 3 chars)"
+          <input id="spotlight-input" type="text" placeholder="Search your documents…"
             autocomplete="off" spellcheck="false"/>
-          <div id="spotlight-spinner" class="spotlight-spinner"></div>
+          <svg id="spotlight-spinner" class="spotlight-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 6c3-2 6-2 9 0s6 2 9 0"/><path d="M2 12c3-2 6-2 9 0s6 2 9 0"/><path d="M2 18c3-2 6-2 9 0s6 2 9 0"/></svg>
+          <kbd class="spotlight-esc-kbd" onclick="hideSpotlightOverlay()">esc</kbd>
         </div>
         <div id="spotlight-results"></div>
         <div class="spotlight-hint-bar">
-          <span><kbd>&uarr;&darr;</kbd> navigate &middot; <kbd>&crarr;</kbd> open &middot; <kbd>Esc</kbd> close</span>
-          <span>DocFinder</span>
+          <span>↵ Open</span>
+          <span>⌘↩ Reveal in Finder</span>
+          <span>⌥→ Filter</span>
         </div>
       </div>
+    </div>
+
+    <div class="tag-ctx-menu" id="tag-ctx-menu">
+      <button class="tag-ctx-item" id="tag-ctx-rename" type="button">Rename tag</button>
+      <button class="tag-ctx-item" id="tag-ctx-color" type="button">Change color</button>
+      <button class="tag-ctx-item danger" id="tag-ctx-delete" type="button">Delete tag</button>
+    </div>
+    <div class="tag-ctx-menu" id="tag-color-popover" style="border-radius:999px;min-width:0;">
+      <div class="tag-color-palette" id="tag-color-popover-swatches" style="padding:4px 6px;"></div>
     </div>
 
     <header>
@@ -1925,45 +2030,45 @@
       <aside class="sidebar" aria-label="Navigation">
         <button class="tab active" data-tab="ask" role="tab" aria-selected="true">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l2-5.4a8.4 8.4 0 1 1 16-4.1Z" stroke="currentColor" stroke-width="1.4" transform="scale(0.7) translate(1,1)"/></svg>
-          Chiedi
+          Ask
         </button>
         <button class="tab" data-tab="search" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          Cerca
+          Search
         </button>
         <button class="tab" data-tab="documents" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-          Libreria
+          Library
         </button>
         <button class="tab" data-tab="settings" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-          Impostazioni
+          Settings
         </button>
 
-        <div class="sidebar-label">Collezioni <button id="sidebar-new-collection" aria-label="Nuova collezione">＋</button></div>
+        <div class="sidebar-label">Tags <button id="sidebar-new-collection" aria-label="New tag">＋</button></div>
         <div id="sidebar-collections"></div>
 
         <div class="sync-card" id="sync-status">
           <span class="dot"></span>
-          <span id="sync-status-text">Indice locale</span>
+          <span id="sync-status-text">Local index</span>
         </div>
       </aside>
 
     <main>
-      <!-- ── Ask (Chiedi alla libreria) ───────────────────────────────────── -->
+      <!-- ── Ask your library ─────────────────────────────────────────────── -->
       <div id="ask-section" class="section active" role="tabpanel">
         <header class="main-head">
-          <div><h1>Chiedi alla libreria</h1><p id="ask-subtitle">Tutto in locale · risposte con fonti citate</p></div>
+          <div><h1>Ask your library</h1><p id="ask-subtitle">100% local · answers with cited sources</p></div>
           <div class="head-actions">
-            <span class="head-chip"><span class="dot"></span><span id="ask-model-chip">Modello locale</span></span>
-            <button class="btn btn-secondary btn-sm" id="ask-new-btn" type="button">Nuova chat</button>
+            <span class="head-chip"><span class="dot"></span><span id="ask-model-chip">Local model</span></span>
+            <button class="btn btn-secondary btn-sm" id="ask-new-btn" type="button">New chat</button>
           </div>
         </header>
         <div class="ask-wrap">
           <div class="ask-log" id="ask-log" aria-live="polite"></div>
           <form class="ask-composer" id="ask-form">
-            <input id="ask-input" type="text" placeholder="Fai una domanda su tutta la libreria…" autocomplete="off" />
-            <button type="submit" class="btn btn-primary" id="ask-btn">Chiedi</button>
+            <input id="ask-input" type="text" placeholder="Ask a question across your library…" autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="ask-btn">Ask</button>
           </form>
           <div class="ask-trace" id="ask-trace"></div>
         </div>
@@ -1972,38 +2077,38 @@
       <!-- ── Search ───────────────────────────────────────────────────────── -->
       <div id="search-section" class="section" role="tabpanel">
         <header class="main-head">
-          <div><h1>Cerca nella libreria</h1><p id="search-subtitle">Ricerca ibrida + rerank · tutto in locale</p></div>
-          <div class="head-actions"><button class="btn btn-secondary btn-sm" id="save-search-btn" type="button">Salva ricerca</button></div>
+          <div><h1>Search your library</h1><p id="search-subtitle">Hybrid search + rerank · 100% local</p></div>
+          <div class="head-actions"><button class="btn btn-secondary btn-sm" id="save-search-btn" type="button">Save search</button></div>
         </header>
         <form id="search-form">
           <div class="searchbar">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
-            <input id="query" type="text" placeholder="Cerca nei tuoi documenti…" autocomplete="off" spellcheck="false" required />
+            <input id="query" type="text" placeholder="Search your documents…" autocomplete="off" spellcheck="false" required />
             <span class="setting-sub">⌘K</span>
-            <button type="submit" class="btn btn-primary">Cerca</button>
+            <button type="submit" class="btn btn-primary">Search</button>
           </div>
         </form>
         <div class="filters-row">
-          <button type="button" class="chip active" data-search-filter="all">Tutti</button>
-          <button type="button" class="chip" data-search-filter="favorite">★ Preferiti</button>
-          <button type="button" class="chip" data-search-filter="notes">Con note</button>
+          <button type="button" class="chip active" data-search-filter="all">All</button>
+          <button type="button" class="chip" data-search-filter="favorite">★ Favorites</button>
+          <button type="button" class="chip" data-search-filter="notes">With notes</button>
           <span id="search-collection-chips"></span>
-          <button type="button" class="chip" id="search-folders-toggle">Cartelle ▾</button>
+          <button type="button" class="chip" id="search-folders-toggle">Folders ▾</button>
           <span class="setting-sub" id="search-count" style="margin-left:auto"></span>
         </div>
         <div class="search-filters" id="search-filters-box" style="display:none;">
           <div class="search-filters-header">
-            <span class="search-filters-title">Cartelle indicizzate</span>
+            <span class="search-filters-title">Indexed folders</span>
             <div class="search-filters-actions">
-              <button type="button" class="btn btn-secondary btn-sm" id="search-folders-all">Tutte</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="search-folders-none">Nessuna</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="search-folders-all">All</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="search-folders-none">None</button>
             </div>
           </div>
           <div class="search-filters-list" id="search-folders-list">
-            <div class="setting-sub">Carico le cartelle…</div>
+            <div class="setting-sub">Loading folders…</div>
           </div>
         </div>
-        <div class="results-head"><span class="setting-label">Risultati</span><span class="setting-sub">ordinati per pertinenza</span></div>
+        <div class="results-head"><span class="setting-label">Results</span><span class="setting-sub">sorted by relevance</span></div>
         <div id="results-meta" class="results-meta" style="display:none;"></div>
         <ul id="results" class="results-list" aria-live="polite"></ul>
       </div>
@@ -2011,63 +2116,63 @@
       <!-- ── Library (indexing + documents) ─────────────────────────────── -->
       <div id="documents-section" class="section" role="tabpanel">
         <header class="main-head">
-          <div><h1>Libreria</h1><p id="library-subtitle">Documenti indicizzati · collezioni e note</p></div>
+          <div><h1>Library</h1><p id="library-subtitle">Indexed documents · tags and notes</p></div>
           <div class="head-actions">
-            <button class="btn btn-secondary btn-sm" id="sync-now-btn" type="button">Sincronizza ora</button>
-            <button class="btn btn-primary btn-sm" id="new-collection-btn" type="button">＋ Collezione</button>
+            <button class="btn btn-secondary btn-sm" id="sync-now-btn" type="button">Sync now</button>
+            <button class="btn btn-primary btn-sm" id="new-collection-btn" type="button">＋ Tag</button>
           </div>
         </header>
 
         <div class="index-panel" id="index-panel">
           <div class="ix-head">
-            <span>Indice</span>
-            <span class="ix-status"><span class="dot"></span><span id="sync-detail">Indice locale</span></span>
+            <span>Index</span>
+            <span class="ix-status"><span class="dot"></span><span id="sync-detail">Local index</span></span>
           </div>
           <div class="ix-folders" id="watched-folders"></div>
           <form id="index-form" class="form-row">
-            <input id="index-path" type="text" class="form-input" placeholder="Aggiungi una cartella da indicizzare…" required />
-            <button type="button" id="browse-btn" class="btn btn-secondary btn-sm" style="display:none;" title="Apri il selettore cartelle">Sfoglia</button>
-            <button type="submit" id="index-btn" class="btn btn-primary btn-sm">Indicizza</button>
-            <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" title="Mantieni questa cartella sincronizzata">Sorveglia</button>
-            <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" title="Riprocessa i PDF scansionati con OCR">OCR scansionati</button>
+            <input id="index-path" type="text" class="form-input" placeholder="Add a folder to index…" required />
+            <button type="button" id="browse-btn" class="btn btn-secondary btn-sm" style="display:none;" title="Open the folder picker">Browse…</button>
+            <button type="submit" id="index-btn" class="btn btn-primary btn-sm">Index</button>
+            <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" title="Keep this folder in sync">Watch</button>
+            <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" title="Reprocess scanned PDFs with OCR">OCR scans</button>
           </form>
-          <label class="checkbox-row" id="privacy-row" title="I file non lasciano mai questa macchina">
+          <label class="checkbox-row" id="privacy-row" title="Files never leave this machine">
             <input type="checkbox" id="index-privacy" />
-            <span>100% privacy — tieni questi file solo su questa macchina</span>
+            <span>100% privacy — keep these files on this machine only</span>
           </label>
           <div id="privacy-note" class="setting-sub" style="display:none; color:var(--warning); margin-top:3px;">
-            100% privacy richiede un modello di embedding locale — cambialo in Impostazioni → Modelli &amp; Ollama.
+            100% privacy requires a local embedding model — switch it in Settings → Models &amp; Ollama.
           </div>
           <div id="folder-preview" class="folder-preview" style="display:none;"></div>
           <div id="index-status"></div>
-          <div class="ix-sub">Le cartelle sorvegliate restano aggiornate mentre l’app è aperta; al lancio recupera le modifiche fatte a app chiusa.</div>
+          <div class="ix-sub">Watched folders stay up to date while the app is open; on launch it picks up changes made while it was closed.</div>
         </div>
 
         <div id="stats-container" class="stats-grid"></div>
 
         <div class="lib-toolbar" id="lib-toolbar">
-          <button type="button" class="chip active" data-lib-filter="all">Tutti <span id="count-all"></span></button>
-          <button type="button" class="chip" data-lib-filter="favorite">★ Preferiti <span id="count-fav"></span></button>
+          <button type="button" class="chip active" data-lib-filter="all">All <span id="count-all"></span></button>
+          <button type="button" class="chip" data-lib-filter="favorite">★ Favorites <span id="count-fav"></span></button>
           <span id="lib-collection-chips"></span>
-          <button type="button" class="chip" data-lib-filter="notes">Con note <span id="count-notes"></span></button>
+          <button type="button" class="chip" data-lib-filter="notes">With notes <span id="count-notes"></span></button>
           <button type="button" class="chip" id="saved-search-chip" style="display:none;border-style:dashed"></button>
           <span style="margin-left:auto"></span>
           <label class="setting-sub" for="docs-privacy-filter">Privacy</label>
           <select id="docs-privacy-filter" class="form-input" style="width:auto;min-height:26px;font-size:10px;padding:0 6px;">
-            <option value="all" selected>Tutti</option>
-            <option value="private">Solo 100% privacy</option>
-            <option value="normal">Senza privacy</option>
+            <option value="all" selected>All</option>
+            <option value="private">100% privacy only</option>
+            <option value="normal">Without 100% privacy</option>
           </select>
-          <button id="cleanup-btn" class="btn btn-ghost btn-sm" title="Rimuove i documenti i cui file non esistono più">Pulisci</button>
-          <button id="refresh-docs-btn" class="btn btn-ghost btn-sm" title="Ricarica la lista">Aggiorna</button>
+          <button id="cleanup-btn" class="btn btn-ghost btn-sm" title="Removes documents whose files no longer exist">Clean up</button>
+          <button id="refresh-docs-btn" class="btn btn-ghost btn-sm" title="Reload the list">Refresh</button>
         </div>
 
         <div id="bulk-actions" class="select-all-bar" style="display:none;">
-          <label class="checkbox-row"><input type="checkbox" id="select-all-checkbox" /><span>Tutti</span></label>
-          <span class="setting-sub"><span id="selected-count">0</span> selezionati</span>
-          <button id="assign-collection-btn" class="btn btn-secondary btn-sm" type="button">Aggiungi a collezione</button>
-          <button id="favorite-selected-btn" class="btn btn-secondary btn-sm" type="button">★ Preferiti</button>
-          <button id="delete-selected-btn" class="btn btn-danger btn-sm" disabled>Elimina</button>
+          <label class="checkbox-row"><input type="checkbox" id="select-all-checkbox" /><span>All</span></label>
+          <span class="setting-sub"><span id="selected-count">0</span> selected</span>
+          <button id="assign-collection-btn" class="btn btn-secondary btn-sm" type="button">Add to tag</button>
+          <button id="favorite-selected-btn" class="btn btn-secondary btn-sm" type="button">★ Favorite</button>
+          <button id="delete-selected-btn" class="btn btn-danger btn-sm" disabled>Delete</button>
         </div>
 
         <div id="documents-container"></div>
@@ -2076,14 +2181,14 @@
       <!-- ── Settings ─────────────────────────────────────────────────────── -->
       <div id="settings-section" class="section" role="tabpanel">
         <div class="card" id="appearance-card">
-          <div class="card-header"><h2 class="card-title">Aspetto</h2></div>
-          <p class="setting-sub">Il marchio segue il tema; l’icona app resta fissa.</p>
+          <div class="card-header"><h2 class="card-title">Appearance</h2></div>
+          <p class="setting-sub">The brand follows the theme; the app icon stays fixed.</p>
           <div class="setting-row">
-            <span class="setting-label">Tema</span>
+            <span class="setting-label">Theme</span>
             <span class="seg" id="theme-seg">
-              <button type="button" data-theme-choice="system">Sistema</button>
-              <button type="button" data-theme-choice="light">Chiaro</button>
-              <button type="button" data-theme-choice="dark">Scuro</button>
+              <button type="button" data-theme-choice="system">System</button>
+              <button type="button" data-theme-choice="light">Light</button>
+              <button type="button" data-theme-choice="dark">Dark</button>
             </span>
           </div>
         </div>
@@ -2603,6 +2708,16 @@
         return '';
       }
 
+      function badgeClass(path) {
+        const ext = (String(path).split('.').pop() || '').toLowerCase();
+        if (ext === 'pdf') return 'pdf';
+        if (['doc', 'docx', 'odt', 'rtf', 'pages'].includes(ext)) return 'doc';
+        if (['m4a', 'mp3', 'wav', 'flac', 'ogg', 'mp4', 'mov', 'mkv'].includes(ext)) return 'audio';
+        if (['eml', 'mbox', 'msg'].includes(ext)) return 'mail';
+        if (['md', 'txt', 'csv', 'xlsx', 'html', 'epub'].includes(ext)) return 'md';
+        return 'doc';
+      }
+
       function renderResult(r) {
         const li = document.createElement('li');
         li.className = 'result-row';
@@ -2614,24 +2729,29 @@
         const pageArg = meta.page ? Number(meta.page) : 'null';
         const lineArg = meta.line_start ? Number(meta.line_start) : 'null';
         const secArg = meta.start_sec !== undefined ? Number(meta.start_sec) : 'null';
-        const loc = formatLocationBadge(meta) || '';
-        const where = [loc, meta.page ? `pag. ${meta.page}` : '',
-                       meta.line_start ? `righe ${meta.line_start}+` : '',
+        const where = [meta.page ? `page ${meta.page}` : '',
+                       meta.line_start ? `lines ${meta.line_start}+` : '',
+                       meta.timestamp ? meta.timestamp : '',
                        meta.start_sec !== undefined ? `⏱ ${Math.floor(meta.start_sec / 60)}:${String(Math.floor(meta.start_sec % 60)).padStart(2, '0')}` : '']
                       .filter(Boolean).join(' · ');
         li.innerHTML = `
-          <span class="file-badge">${note ? 'NOTA' : escHtml(ext)}</span>
+          <span class="file-badge ${note ? '' : badgeClass(r.path)}">${note ? 'NOTE' : escHtml(ext)}</span>
           <div class="res-body">
             <div class="res-top">
               <span class="res-title">${escHtml(title)}</span>
-              <span class="res-score">${note ? 'nota' : pct + '%'}</span>
+              <span class="res-score">${note ? 'note' : pct + '%'}</span>
             </div>
             <div class="res-meta">${escHtml(where)}</div>
             <div class="res-snip">${escHtml(r.text || '')}</div>
             <div class="res-actions">
-              <span data-act="preview">Anteprima</span>
-              <span data-act="open">Apri</span>
-              <span data-act="chat">Chiedi</span>
+              <span data-act="preview">Open preview</span>
+              <span data-act="open">Open file</span>
+              <span data-act="reveal">In Finder</span>
+              <span data-act="note">＋ Note</span>
+              <span data-act="chat" class="ask-doc-link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 6c3-2 6-2 9 0s6 2 9 0"/><path d="M2 12c3-2 6-2 9 0s6 2 9 0"/><path d="M2 18c3-2 6-2 9 0s6 2 9 0"/></svg>
+                Ask
+              </span>
             </div>
           </div>`;
         const preview = li.querySelector('[data-act="preview"]');
@@ -2646,6 +2766,11 @@
         const open = li.querySelector('[data-act="open"]');
         if (open) open.addEventListener('click', () =>
           openDocument(r.path, { page: pageArg, line: lineArg, start_sec: secArg }));
+        li.querySelector('[data-act="reveal"]')?.addEventListener('click', () =>
+          openDocument(r.path, { reveal: true }));
+        li.querySelector('[data-act="note"]')?.addEventListener('click', () => {
+          if (r.document_id != null) openNotesOnly(r.document_id, title);
+        });
         const chat = li.querySelector('[data-act="chat"]');
         if (chat) {
           chat.classList.add('chat-btn');
@@ -3050,15 +3175,15 @@
           statsContainer.innerHTML = `
             <div class="stat-card">
               <div class="stat-value">${data.stats.document_count}</div>
-              <div class="stat-label">Documenti</div>
+              <div class="stat-label">Documents</div>
             </div>
             <div class="stat-card">
               <div class="stat-value">${data.stats.chunk_count.toLocaleString()}</div>
-              <div class="stat-label">Passaggi</div>
+              <div class="stat-label">Chunks</div>
             </div>
             <div class="stat-card">
               <div class="stat-value">${formatSize(data.stats.total_size_bytes)}</div>
-              <div class="stat-label">Dimensione</div>
+              <div class="stat-label">Size</div>
             </div>`;
 
           renderDocuments();
@@ -3100,8 +3225,8 @@
           docsContainer.innerHTML = `
             <div class="empty-state">
               <div class="icon">📄</div>
-              <p>Nessun documento indicizzato</p>
-              <p class="setting-sub" style="margin-top:3px;">Aggiungi una cartella qui sopra per iniziare.</p>
+              <p>No indexed documents yet</p>
+              <p class="setting-sub" style="margin-top:3px;">Add a folder above to get started.</p>
             </div>`;
           return;
         }
@@ -3110,7 +3235,7 @@
           docsContainer.innerHTML = `
             <div class="empty-state">
               <div class="icon">🛑</div>
-              <p>Nessun documento con questo filtro</p>
+              <p>No documents match this filter</p>
             </div>`;
           return;
         }
@@ -3125,28 +3250,28 @@
           const collName = cols.length ? cols[0].name : '—';
           const more = cols.length > 1 ? ` +${cols.length - 1}` : '';
           const noteBadge = doc.note_count
-            ? `<span class="note-count">${doc.note_count} note</span>` : '';
+            ? `<span class="note-count">${doc.note_count} ${doc.note_count === 1 ? 'note' : 'notes'}</span>` : '';
           const shield = doc.privacy ? ' 🛡' : '';
           return `
             <tr data-id="${doc.id}">
               <td><input type="checkbox" class="doc-checkbox" data-id="${doc.id}" /></td>
               <td>
                 <div class="doc-title">
-                  <button class="star-btn ${doc.favorite ? 'on' : ''}" data-fav="${doc.id}" title="Preferito">★</button>
+                  <button class="star-btn ${doc.favorite ? 'on' : ''}" data-fav="${doc.id}" title="Favorite">★</button>
                   ${escHtml(doc.title || '—')}${shield}${noteBadge}
                 </div>
                 <div class="doc-path" title="${escHtml(doc.path)}">${escHtml(doc.path)}</div>
               </td>
               <td>
                 <span class="coll-chip" data-doc="${doc.id}">
-                  <span class="swatch"></span>${escHtml(collName)}${more} ▾
+                  <span class="swatch" style="background:${escHtml(cols.length ? colorFor(cols[0].id) : '#9aa0b4')}"></span>${escHtml(collName)}${more} ▾
                 </span>
               </td>
               <td>${escHtml(extOf(doc.path))}</td>
               <td>${formatDate(doc.updated_at)}</td>
               <td style="white-space:nowrap">
-                <button class="btn btn-ghost btn-sm open-doc-btn" data-path="${escHtml(doc.path)}" title="Apri file">↗</button>
-                <button class="btn btn-ghost btn-sm delete-doc-btn" data-id="${doc.id}" data-title="${escHtml(doc.title || doc.path)}" title="Rimuovi dall'indice">🗑</button>
+                <button class="btn btn-ghost btn-sm open-doc-btn" data-path="${escHtml(doc.path)}" title="Open file">↗</button>
+                <button class="btn btn-ghost btn-sm delete-doc-btn" data-id="${doc.id}" data-title="${escHtml(doc.title || doc.path)}" title="Remove from index">🗑</button>
               </td>
             </tr>`;
         };
@@ -3155,8 +3280,8 @@
           <div style="overflow-x:auto">
             <table class="documents-table">
               <thead><tr>
-                <th style="width:26px;"></th><th>Nome</th><th>Collezione</th>
-                <th>Tipo</th><th>Aggiornato</th><th style="width:64px;"></th>
+                <th style="width:26px;"></th><th>Name</th><th>Tag</th>
+                <th>Type</th><th>Updated</th><th style="width:64px;"></th>
               </tr></thead>
               <tbody>${documents.map(rowHtml).join('')}</tbody>
             </table>
@@ -3168,6 +3293,13 @@
             if (cb.checked) selectedDocIds.add(id); else selectedDocIds.delete(id);
             cb.closest('tr').classList.toggle('selected', cb.checked);
             updateSelectedCount();
+          });
+        });
+        docsContainer.querySelectorAll('tbody tr').forEach(tr => {
+          tr.addEventListener('click', event => {
+            if (event.target.closest('button, input, select, a, textarea')) return;
+            const doc = cachedDocuments.find(d => String(d.id) === tr.dataset.id);
+            if (doc) openNotesOnly(doc.id, doc.title || doc.path);
           });
         });
         docsContainer.querySelectorAll('[data-fav]').forEach(btn => {
@@ -3992,31 +4124,30 @@
       document.querySelector('[data-tab="settings"]').addEventListener('click', loadOllamaSettings);
        document.querySelector('[data-tab="settings"]').addEventListener('click', initUpdatesCard);
 
-      // ── Native folder picker (pywebview only) ────────────────────────────
-      // The Browse button is hidden by default and shown only when running
-      // inside the desktop app, where window.pywebview.api is available.
+      // ── Native folder picker (pywebview or backend Finder dialog) ────────
       const browseBtn = document.getElementById('browse-btn');
+      browseBtn.style.display = '';
 
-      function enableBrowseButton() {
-        browseBtn.style.display = '';
-        browseBtn.addEventListener('click', async () => {
-          try {
-            const path = await window.pywebview.api.pick_folder();
-            if (path) {
-              indexInput.value = path;
-              indexInput.focus();
-            }
-          } catch (err) {
-            // Dialog was cancelled or unavailable - silently ignore
+      browseBtn.addEventListener('click', async () => {
+        browseBtn.disabled = true;
+        try {
+          let path = null;
+          if (window.pywebview?.api?.pick_folder) {
+            path = await window.pywebview.api.pick_folder();
+          } else {
+            const res = await fetch(`${apiBase}/index/pick-folder`, { method: 'POST' });
+            if (res.ok) path = (await res.json()).path;
           }
-        });
-      }
-
-      if (window.pywebview) {
-        enableBrowseButton();
-      } else {
-        window.addEventListener('pywebviewready', enableBrowseButton);
-      }
+          if (path) {
+            indexInput.value = path;
+            indexInput.focus();
+          }
+        } catch (err) {
+          // Dialog was cancelled or unavailable - silently ignore
+        } finally {
+          browseBtn.disabled = false;
+        }
+      });
 
       // ── Chat panel ────────────────────────────────────────────────────────
       const chatPanel    = document.getElementById('chat-panel');
@@ -4105,7 +4236,7 @@
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
       });
 
-      // ── Ask: Chiedi alla libreria ────────────────────────────────────────
+      // ── Ask: query your library ──────────────────────────────────────────
       const askForm = document.getElementById('ask-form');
       const askInput = document.getElementById('ask-input');
       const askLog = document.getElementById('ask-log');
@@ -4131,12 +4262,12 @@
       }
 
       function sourceCard(src) {
-        const loc = src.kind === 'note' ? 'nota' :
-          (src.page ? `pag. ${src.page}` :
-           (src.line_start != null ? `righe ${src.line_start}+` :
+        const loc = src.kind === 'note' ? 'note' :
+          (src.page ? `page ${src.page}` :
+           (src.line_start != null ? `lines ${src.line_start}+` :
             (src.start_sec != null ? `⏱ ${Math.floor(src.start_sec / 60)}:${String(Math.floor(src.start_sec % 60)).padStart(2, '0')}` : '')));
         return `<button class="ask-source" type="button" data-src-index="${src.index}">
-          <div class="src-top">${src.kind === 'note' ? '<span class="src-note">NOTA</span>' : ''}</div>
+          <div class="src-top">${src.kind === 'note' ? '<span class="src-note">NOTE</span>' : ''}</div>
           <div class="src-name">${escHtml(src.title || src.path)}</div>
           <div class="src-meta">${escHtml(loc)}</div>
           <div class="src-snip">${escHtml((src.snippet || '').slice(0, 160))}</div>
@@ -4153,6 +4284,88 @@
             if (src) openPreview(src.document_id, src.chunk_index ?? 0, src);
           });
         });
+      }
+
+      function renderMarkdown(rawText) {
+        const src = String(rawText || '').replace(/\r\n/g, '\n');
+        const codeBlocks = [];
+        const withPlaceholders = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
+          const idx = codeBlocks.length;
+          codeBlocks.push(`<pre><code>${escHtml(code.replace(/\n$/, ''))}</code></pre>`);
+          return `\x00CODEBLOCK_${idx}\x00`;
+        });
+
+        function formatInline(line) {
+          let s = escHtml(line);
+          s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+          s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+          s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+          s = s.replace(/\[(\d+)\]/g, (_, n) => `<span class="ask-cite" data-cite="${Number(n)}">${n}</span>`);
+          return s;
+        }
+
+        const lines = withPlaceholders.split('\n');
+        const out = [];
+        let inUl = false, inOl = false, inQuote = [];
+
+        function flushBlocks() {
+          if (inUl) { out.push('</ul>'); inUl = false; }
+          if (inOl) { out.push('</ol>'); inOl = false; }
+          if (inQuote.length) {
+            out.push(`<blockquote>${inQuote.map(formatInline).join('<br/>')}</blockquote>`);
+            inQuote = [];
+          }
+        }
+
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+
+          const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
+          if (cbMatch) {
+            flushBlocks();
+            out.push(codeBlocks[Number(cbMatch[1])]);
+            continue;
+          }
+          if (!trimmed) { flushBlocks(); continue; }
+
+          if (trimmed.startsWith('>')) {
+            if (inUl) { out.push('</ul>'); inUl = false; }
+            if (inOl) { out.push('</ol>'); inOl = false; }
+            inQuote.push(trimmed.replace(/^>\s?/, ''));
+            continue;
+          }
+          if (inQuote.length) flushBlocks();
+
+          const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+          if (hMatch) {
+            flushBlocks();
+            const level = hMatch[1].length;
+            out.push(`<h${level}>${formatInline(hMatch[2])}</h${level}>`);
+            continue;
+          }
+
+          const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+          if (ulMatch) {
+            if (inOl) { out.push('</ol>'); inOl = false; }
+            if (!inUl) { out.push('<ul>'); inUl = true; }
+            out.push(`<li>${formatInline(ulMatch[1])}</li>`);
+            continue;
+          }
+
+          const olMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+          if (olMatch) {
+            if (inUl) { out.push('</ul>'); inUl = false; }
+            if (!inOl) { out.push('<ol>'); inOl = true; }
+            out.push(`<li>${formatInline(olMatch[1])}</li>`);
+            continue;
+          }
+
+          flushBlocks();
+          out.push(`<p>${formatInline(trimmed)}</p>`);
+        }
+        flushBlocks();
+        return out.join('');
       }
 
       function citeChips(answer) {
@@ -4180,7 +4393,7 @@
           `<div class="ask-question">${escHtml(question)}</div>`);
         const statusId = 'ask-status-' + Date.now();
         askLog.insertAdjacentHTML('beforeend',
-          `<div id="${statusId}">${askStatusRow('searching', 'Sto cercando nella libreria…', 'retrieval ibrido')}</div>`);
+          `<div id="${statusId}">${askStatusRow('searching', 'Searching your library…', 'hybrid retrieval')}</div>`);
         const statusEl = document.getElementById(statusId);
         askInput.value = '';
         askInput.disabled = true;
@@ -4206,14 +4419,14 @@
             if (done) return;
             if (ev.type === 'status') {
               if (ev.state === 'reading') {
-                statusEl.innerHTML = askStatusRow('reading', 'Sto leggendo i passaggi…', 'contesto numerato per le citazioni');
+                statusEl.innerHTML = askStatusRow('reading', 'Reading passages…', 'numbered context for citations');
               } else if (ev.state === 'writing') {
-                statusEl.innerHTML = askStatusRow('writing', 'Sto scrivendo la risposta…', 'Qwen locale');
+                statusEl.innerHTML = askStatusRow('writing', 'Writing the answer…', 'local Qwen');
               }
             } else if (ev.type === 'sources') {
               window._lastAskSources = ev.sources || [];
-              statusEl.innerHTML = askStatusRow('reading', 'Sto leggendo i passaggi…',
-                `${ev.sources.length} fonte/i · ${ev.confident ? 'pertinenza ok' : 'pertinenza bassa'}`);
+              statusEl.innerHTML = askStatusRow('reading', 'Reading passages…',
+                `${ev.sources.length} source(s) · ${ev.confident ? 'relevance ok' : 'low relevance'}`);
               renderAskSources(statusEl, ev.sources);
             } else if (ev.type === 'token') {
               if (!answerEl) {
@@ -4222,30 +4435,30 @@
                 askLog.insertAdjacentHTML('beforeend',
                   `<div id="${wrapId}" class="ask-answer">
                      <div class="ask-answer-head">${waveAvatar('writing')} DocFinder <span class="ask-meta"></span></div>
-                     <p class="ask-answer-text" id="${wrapId}-text"></p>
+                     <div class="ask-answer-text" id="${wrapId}-text"></div>
                    </div>`);
                 answerEl = document.getElementById(wrapId + '-text');
               }
               answerText += ev.text;
-              answerEl.innerHTML = citeChips(escHtml(answerText));
+              answerEl.innerHTML = renderMarkdown(answerText);
               askLog.scrollTop = askLog.scrollHeight;
             } else if (ev.type === 'done') {
               done = true;
               if (answerEl) {
                 answerText = ev.answer;
-                answerEl.innerHTML = citeChips(escHtml(answerText));
+                answerEl.innerHTML = renderMarkdown(answerText);
                 wireCites(answerEl);
               } else {
                 statusEl.innerHTML = `<div class="ask-answer">
                   <div class="ask-answer-head">${waveAvatar('idle')} DocFinder</div>
-                  <p class="ask-answer-text">${citeChips(escHtml(ev.answer))}</p>
+                  <div class="ask-answer-text">${renderMarkdown(ev.answer)}</div>
                 </div>`;
               }
               window._lastAskSources = ev.sources || [];
               renderAskSources(answerEl || statusEl, ev.sources);
               wireCites(answerEl || statusEl);
-              askTrace.textContent = `${ev.candidates} candidati · ${ev.sources.length} fonti` +
-                (ev.confident ? '' : ' · pertinenza bassa');
+              askTrace.textContent = `${ev.candidates} candidates · ${ev.sources.length} sources` +
+                (ev.confident ? '' : ' · low relevance');
             } else if (ev.type === 'error') {
               done = true;
               statusEl.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(ev.detail)}</div>`;
@@ -4298,6 +4511,19 @@
         return `<div id="preview-notes" data-doc="${docId}"></div>`;
       }
 
+      async function openNotesOnly(docId, title) {
+        drawerDocId = docId;
+        const doc = cachedDocuments.find(d => d.id === docId) || {};
+        drawerPath = doc.path || null;
+        drawerTitle.textContent = `Notes · ${title || doc.title || ''}`;
+        drawerBody.innerHTML =
+          `<div class="setting-label" style="margin:2px 0 8px;">Document notes</div>` +
+          previewNotesHtml(docId);
+        drawer.classList.add('open');
+        drawer.setAttribute('aria-hidden', 'false');
+        await loadPreviewNotes(docId);
+      }
+
       async function loadPreviewNotes(docId) {
         const holder = document.getElementById('preview-notes');
         if (!holder) return;
@@ -4308,18 +4534,18 @@
           const cards = notes.map(n => `
             <div class="postit" data-note-id="${n.id}">
               <div class="postit-head">
-                <span class="postit-label">NOTA</span>
-                <span class="postit-source">${n.source === 'ai' ? 'AI' : 'Tu'}</span>
+                <span class="postit-label">NOTE</span>
+                <span class="postit-source">${n.source === 'ai' ? 'AI' : 'You'}</span>
                 <button class="postit-ai" type="button" title="Genera con AI">✦</button>
               </div>
               <div class="postit-text">${escHtml(n.text)}</div>
               <div class="postit-actions">
                 <button type="button" data-act="edit">Modifica</button>
-                <button type="button" data-act="del">Elimina</button>
+                <button type="button" data-act="del">Delete</button>
               </div>
             </div>`).join('');
           holder.innerHTML = cards + `
-            <button class="btn btn-secondary btn-sm" type="button" id="note-add">＋ Nota</button>`;
+            <button class="btn btn-secondary btn-sm" type="button" id="note-add">＋ Note</button>`;
           holder.querySelectorAll('.postit').forEach(card => {
             const noteId = card.dataset.noteId;
             card.querySelector('[data-act="del"]').addEventListener('click', async () => {
@@ -4332,7 +4558,7 @@
               card.querySelector('.postit-head').insertAdjacentHTML('afterend',
                 `<textarea class="note-edit">${escHtml(old)}</textarea>`);
               textEl.style.display = 'none';
-              card.querySelector('[data-act="edit"]').textContent = 'Salva';
+              card.querySelector('[data-act="edit"]').textContent = 'Save';
               card.querySelector('[data-act="edit"]').onclick = async () => {
                 const val = card.querySelector('textarea.note-edit').value.trim();
                 if (val) {
@@ -4356,11 +4582,11 @@
         const holder = document.getElementById('preview-notes');
         holder.insertAdjacentHTML('afterbegin', `
           <div class="postit" id="note-draft">
-            <div class="postit-head"><span class="postit-label">NOTA</span><span class="postit-source">Nuova</span></div>
+            <div class="postit-head"><span class="postit-label">NOTE</span><span class="postit-source">New</span></div>
             <textarea class="note-edit">${escHtml(presetText || '')}</textarea>
             <div class="postit-actions">
-              <button type="button" data-act="save">Salva</button>
-              <button type="button" data-act="cancel">Annulla</button>
+              <button type="button" data-act="save">Save</button>
+              <button type="button" data-act="cancel">Cancel</button>
             </div>
           </div>`);
         const draft = document.getElementById('note-draft');
@@ -4379,19 +4605,19 @@
       }
 
       async function noteGenerate(docId, card) {
-        const prompt = card ? window.prompt('Cosa vuoi ricordare di questo documento?') : null;
+        const prompt = card ? window.prompt('What do you want to remember about this document?') : null;
         if (prompt === null) return;
         if (card) card.remove();
         noteEditor(docId, '…');
         const draft = document.getElementById('note-draft');
         const ta = draft.querySelector('textarea');
         ta.value = '';
-        ta.placeholder = 'Sto scrivendo la nota…';
+        ta.placeholder = 'Writing the note…';
         try {
           const res = await fetch(`${apiBase}/notes/generate`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ document_id: docId, prompt: prompt || 'Perché è importante?' }),
+            body: JSON.stringify({ document_id: docId, prompt: prompt || 'Why does this matter?' }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.detail || 'generation failed');
@@ -4405,19 +4631,19 @@
 
       async function openPreview(docId, chunkIndex, src) {
         drawerDocId = docId;
-        drawerTitle.textContent = (src && (src.title || src.path)) || 'Anteprima';
+        drawerTitle.textContent = (src && (src.title || src.path)) || 'Preview';
         drawer.classList.add('open');
         drawer.setAttribute('aria-hidden', 'false');
         if (src && src.kind === 'note') {
           drawerPath = src.path;
           drawerBody.innerHTML = `<div class="postit">
-              <div class="postit-head"><span class="postit-label">NOTA</span><span class="postit-source">Tu</span></div>
+              <div class="postit-head"><span class="postit-label">NOTE</span><span class="postit-source">Tu</span></div>
               <div class="postit-text">${escHtml(src.snippet || '')}</div>
             </div>` + previewNotesHtml(docId);
           loadPreviewNotes(docId);
           return;
         }
-        drawerBody.innerHTML = '<div class="ask-status">…carico anteprima</div>';
+        drawerBody.innerHTML = '<div class="ask-status">…loading preview</div>';
         try {
           const res = await fetch(`${apiBase}/preview/${docId}/${chunkIndex}`);
           const data = await res.json();
@@ -4428,12 +4654,12 @@
             const hls = (data.highlights || []).map(h =>
               `<div class="preview-hl" style="left:${h[0]*100}%;top:${h[1]*100}%;width:${h[2]*100}%;height:${h[3]*100}%"></div>`
             ).join('');
-            html += `<div class="preview-page"><img src="${data.image}" alt="pag. ${data.page}">${hls}</div>
-              <div class="ask-trace">Pag. ${data.page} di ${data.total_pages}</div>`;
+            html += `<div class="preview-page"><img src="${data.image}" alt="page ${data.page}">${hls}</div>
+              <div class="ask-trace">Page ${data.page} of ${data.total_pages}</div>`;
           } else if (data.kind === 'text') {
             const lines = (data.text || '').split('\n').map(escHtml).join('\n');
             html += `<div class="preview-text">${lines}</div>
-              <div class="ask-trace">Righe ${data.lines.start}–${data.lines.end}</div>`;
+              <div class="ask-trace">Lines ${data.lines.start}–${data.lines.end}</div>`;
           } else if (data.kind === 'image') {
             html += `<img class="preview-media" src="${apiBase}/preview/media/${docId}" alt="">`;
           } else if (data.kind === 'audio' || data.kind === 'video') {
@@ -4464,6 +4690,171 @@
       let searchFilter = { favorite: false, notes: false, collectionId: null };
       let watchedFolders = [];
 
+      const TAG_COLORS = ['#9aa0b4', '#5448e8', '#18a96b', '#f59e0b', '#ec4899', '#0ea5e9', '#ef4444'];
+      let collectionColors = {};
+      try { collectionColors = JSON.parse(localStorage.getItem('df_collection_colors') || '{}'); } catch (_) { collectionColors = {}; }
+      function saveCollectionColors() {
+        try { localStorage.setItem('df_collection_colors', JSON.stringify(collectionColors)); } catch (_) {}
+      }
+      function colorFor(id) { return collectionColors[String(id)] || TAG_COLORS[0]; }
+
+      function renderSidebarCollections() {
+        const sidebar = document.getElementById('sidebar-collections');
+        if (!sidebar) return;
+        sidebar.innerHTML = collectionsCache.map(c =>
+          `<a class="sidebar-collection" data-collection-id="${c.id}">
+             <span class="tag-dot" style="background:${escHtml(colorFor(c.id))}" title="Click to change color"></span>${escHtml(c.name)}
+             <span class="count">${c.document_count}</span>
+           </a>`).join('') ||
+          '<div class="setting-sub" style="padding:0 8px;">No tags yet</div>';
+        sidebar.querySelectorAll('[data-collection-id]').forEach(el => {
+          const collection = collectionsCache.find(c => c.id === Number(el.dataset.collectionId));
+          el.addEventListener('click', () => {
+            libFilter = { kind: 'collection', collectionId: Number(el.dataset.collectionId) };
+            document.querySelector('[data-tab="documents"]').click();
+            renderLibraryFilterChips();
+            renderDocuments();
+          });
+          if (!collection) return;
+          const openMenu = event => {
+            event.preventDefault();
+            openTagMenu(event, collection);
+          };
+          el.addEventListener('contextmenu', openMenu);
+          el.addEventListener('dblclick', openMenu);
+          el.querySelector('.tag-dot')?.addEventListener('click', event => {
+            event.stopPropagation();
+            openColorPopover(collection, event.clientX, event.clientY);
+          });
+        });
+      }
+
+      let tagMenuTarget = null;
+      function openTagMenu(event, collection) {
+        tagMenuTarget = collection;
+        const menu = document.getElementById('tag-ctx-menu');
+        menu.style.left = Math.min(event.clientX, window.innerWidth - 170) + 'px';
+        menu.style.top = event.clientY + 'px';
+        menu.classList.add('open');
+        document.getElementById('tag-color-popover').classList.remove('open');
+      }
+
+      function openColorPopover(collection, x, y) {
+        tagMenuTarget = collection;
+        const pop = document.getElementById('tag-color-popover');
+        const swatches = document.getElementById('tag-color-popover-swatches');
+        swatches.innerHTML = TAG_COLORS.map(c =>
+          `<button type="button" class="tag-swatch ${c === colorFor(collection.id) ? 'selected' : ''}"
+                   data-color="${c}" style="background:${c}"></button>`).join('');
+        swatches.querySelectorAll('.tag-swatch').forEach(btn => {
+          btn.addEventListener('click', () => {
+            collectionColors[String(collection.id)] = btn.dataset.color;
+            saveCollectionColors();
+            renderSidebarCollections();
+            pop.classList.remove('open');
+          });
+        });
+        pop.style.left = Math.min(x, window.innerWidth - 190) + 'px';
+        pop.style.top = (y + 8) + 'px';
+        pop.classList.add('open');
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+      }
+
+      document.getElementById('tag-ctx-rename')?.addEventListener('click', () => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        if (tagMenuTarget) openTagEditor(tagMenuTarget);
+      });
+      document.getElementById('tag-ctx-color')?.addEventListener('click', event => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        if (tagMenuTarget) openColorPopover(tagMenuTarget, event.clientX, event.clientY);
+      });
+      document.getElementById('tag-ctx-delete')?.addEventListener('click', async () => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        if (!tagMenuTarget) return;
+        if (!confirm(`Delete tag "${tagMenuTarget.name}"? Documents stay in the library.`)) return;
+        try {
+          await fetchJson(`/collections/${tagMenuTarget.id}`, { method: 'DELETE' });
+          delete collectionColors[String(tagMenuTarget.id)];
+          saveCollectionColors();
+          if (libFilter.collectionId === tagMenuTarget.id) libFilter = { kind: 'all', collectionId: null };
+          tagMenuTarget = null;
+          await loadCollections();
+          await loadDocuments();
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+      document.addEventListener('click', () => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        document.getElementById('tag-color-popover').classList.remove('open');
+      });
+
+      function openTagEditor(existing) {
+        const host = document.getElementById('sidebar-collections');
+        host.querySelector('.tag-inline-editor')?.remove();
+        let chosenColor = existing ? colorFor(existing.id) : TAG_COLORS[0];
+        const wrap = document.createElement('div');
+        wrap.className = 'tag-inline-editor';
+        wrap.innerHTML = `
+          <div class="tag-inline-top">
+            <span class="tag-dot" style="background:${chosenColor}"></span>
+            <input class="tag-inline-input" placeholder="Tag name…" value="${existing ? escHtml(existing.name) : ''}" />
+          </div>
+          <div class="tag-color-palette">
+            ${TAG_COLORS.map(c => `<button type="button" class="tag-swatch ${c === chosenColor ? 'selected' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}
+          </div>`;
+        host.prepend(wrap);
+        const input = wrap.querySelector('.tag-inline-input');
+        const dot = wrap.querySelector('.tag-dot');
+        let finished = false;
+
+        wrap.querySelectorAll('.tag-swatch').forEach(sw => {
+          sw.addEventListener('mousedown', event => {
+            event.preventDefault();
+            chosenColor = sw.dataset.color;
+            dot.style.background = chosenColor;
+            wrap.querySelectorAll('.tag-swatch').forEach(s => s.classList.toggle('selected', s === sw));
+          });
+        });
+
+        async function finish(save) {
+          if (finished) return;
+          finished = true;
+          const name = input.value.trim();
+          wrap.remove();
+          if (!save || !name) { await loadCollections(); return; }
+          try {
+            let id = existing ? existing.id : null;
+            if (existing) {
+              await fetchJson(`/collections/${existing.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name }),
+              });
+            } else {
+              const created = await fetchJson('/collections', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name }),
+              });
+              id = created.id;
+            }
+            if (id != null) {
+              collectionColors[String(id)] = chosenColor;
+              saveCollectionColors();
+            }
+            await loadCollections();
+            await loadDocuments();
+          } catch (err) { showToast(err.message, 'error'); }
+        }
+
+        input.addEventListener('keydown', event => {
+          if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+          else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+        });
+        input.addEventListener('blur', () => { if (!finished) finish(true); });
+        input.focus();
+        input.select();
+      }
+
       async function loadCollections() {
         try {
           const data = await fetchJson('/collections');
@@ -4475,30 +4866,14 @@
       }
 
       function renderCollectionSurfaces() {
-        const sidebar = document.getElementById('sidebar-collections');
-        if (sidebar) {
-          sidebar.innerHTML = collectionsCache.map(c =>
-            `<a data-collection-id="${c.id}">
-               <span class="swatch"></span>${escHtml(c.name)}
-               <span class="count">${c.document_count}</span>
-             </a>`).join('') ||
-            '<div class="setting-sub" style="padding:0 8px;">Nessuna collezione</div>';
-          sidebar.querySelectorAll('[data-collection-id]').forEach(el => {
-            el.addEventListener('click', () => {
-              libFilter = { kind: 'collection', collectionId: Number(el.dataset.collectionId) };
-              document.querySelector('[data-tab="documents"]').click();
-              renderLibraryFilterChips();
-              renderDocuments();
-            });
-          });
-        }
+        renderSidebarCollections();
 
         const libChips = document.getElementById('lib-collection-chips');
         if (libChips) {
           libChips.innerHTML = collectionsCache.map(c =>
             `<button type="button" class="chip ${libFilter.kind === 'collection' && libFilter.collectionId === c.id ? 'active' : ''}"
                      data-lib-collection="${c.id}">${escHtml(c.name)} ${c.document_count}
-               <span data-manage="${c.id}" title="Rinomina o elimina">⋯</span></button>`).join('');
+               <span data-manage="${c.id}" title="Rename or delete">⋯</span></button>`).join('');
           libChips.querySelectorAll('[data-lib-collection]').forEach(el => {
             el.addEventListener('click', event => {
               if (event.target.dataset.manage) {
@@ -4549,42 +4924,16 @@
       }
 
       async function createCollection() {
-        const name = prompt('Nome della nuova collezione');
-        if (!name || !name.trim()) return;
-        try {
-          await fetchJson('/collections', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name.trim() }),
-          });
-          await loadCollections();
-          await loadDocuments();
-          showToast('Collezione creata');
-        } catch (err) { showToast(err.message, 'error'); }
+        openTagEditor(null);
       }
 
       async function manageCollection(id) {
         const collection = collectionsCache.find(c => c.id === id);
         if (!collection) return;
-        const answer = prompt(
-          `"${collection.name}" — scrivi un nuovo nome per rinominarla, oppure "elimina" per cancellarla.`
+        openTagMenu(
+          { clientX: window.innerWidth - 220, clientY: 120, preventDefault() {} },
+          collection
         );
-        if (!answer) return;
-        try {
-          if (answer.trim().toLowerCase() === 'elimina') {
-            if (!confirm(`Eliminare la collezione "${collection.name}"? I documenti restano.`)) return;
-            await fetchJson(`/collections/${id}`, { method: 'DELETE' });
-            if (libFilter.collectionId === id) libFilter = { kind: 'all', collectionId: null };
-          } else {
-            await fetchJson(`/collections/${id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: answer.trim() }),
-            });
-          }
-          await loadCollections();
-          await loadDocuments();
-        } catch (err) { showToast(err.message, 'error'); }
       }
 
       function openCollectionPicker(chip, docId) {
@@ -4593,14 +4942,14 @@
         const current = new Set((doc.collections || []).map(c => c.id));
         const picker = document.createElement('div');
         picker.className = 'coll-picker';
-        picker.innerHTML = '<div class="pk-title">Collezioni</div>' +
+        picker.innerHTML = '<div class="pk-title">Tags</div>' +
           collectionsCache.map(c =>
             `<label class="pk-row">
                <input type="checkbox" data-cid="${c.id}" ${current.has(c.id) ? 'checked' : ''}>
                ${escHtml(c.name)}
                <span style="margin-left:auto;font-size:9px;color:var(--text-3)">${c.document_count}</span>
              </label>`).join('') +
-          '<div class="pk-new" data-new>＋ Nuova collezione…</div>';
+          '<div class="pk-new" data-new>＋ New tag…</div>';
         chip.appendChild(picker);
         picker.querySelectorAll('input[data-cid]').forEach(cb => {
           cb.addEventListener('change', async () => {
@@ -4621,7 +4970,7 @@
           });
         });
         picker.querySelector('[data-new]').addEventListener('click', async () => {
-          const name = prompt('Nome della nuova collezione');
+          const name = prompt('New tag name');
           if (!name || !name.trim()) return;
           try {
             await fetchJson('/collections', {
@@ -4650,11 +4999,11 @@
           if (detail) {
             detail.textContent = watchedFolders.length
               ? `${watchedFolders.length} cartelle · ${data.pending} in coda`
-              : 'Nessuna cartella sorvegliata';
+              : 'No watched folders';
           }
           const side = document.getElementById('sync-status-text');
           if (side) side.textContent = watchedFolders.length
-            ? `${watchedFolders.length} cartelle sorvegliate` : 'Indice locale';
+            ? `${watchedFolders.length} watched folders` : 'Local index';
           const holder = document.getElementById('watched-folders');
           if (holder) {
             holder.innerHTML = watchedFolders.map(folder =>
@@ -4662,7 +5011,7 @@
                  ${escHtml(folder.split('/').slice(-2).join('/'))}
                  <span class="rm" data-remove-folder="${escHtml(folder)}">×</span>
                </span>`).join('') ||
-              '<span class="setting-sub">Nessuna cartella sorvegliata</span>';
+              '<span class="setting-sub">No watched folders</span>';
             holder.querySelectorAll('[data-remove-folder]').forEach(el => {
               el.addEventListener('click', async () => {
                 try {
@@ -4753,8 +5102,8 @@
 
       document.getElementById('save-search-btn').addEventListener('click', async () => {
         const query = document.getElementById('query').value.trim();
-        if (!query) { showToast('Scrivi prima una ricerca', 'error'); return; }
-        const name = prompt('Nome della ricerca salvata', query.slice(0, 40));
+        if (!query) { showToast('Type a search first', 'error'); return; }
+        const name = prompt('Saved search name', query.slice(0, 40));
         if (!name) return;
         try {
           await fetchJson('/saved-searches', {
@@ -4763,13 +5112,13 @@
             body: JSON.stringify({ name, query, folders: getSelectedSearchFolders() }),
           });
           await loadSavedSearches();
-          showToast('Ricerca salvata');
+          showToast('Search saved');
         } catch (err) { showToast(err.message, 'error'); }
       });
 
       document.getElementById('watch-btn').addEventListener('click', async () => {
         const path = document.getElementById('index-path').value.trim();
-        if (!path) { showToast('Indica una cartella da sorvegliare', 'error'); return; }
+        if (!path) { showToast('Choose a folder to watch', 'error'); return; }
         try {
           await fetchJson('/sync/folders', {
             method: 'POST',
@@ -4777,7 +5126,7 @@
             body: JSON.stringify({ add: [path] }),
           });
           await loadSyncStatus();
-          showToast('Cartella sorvegliata');
+          showToast('Folder watched');
         } catch (err) { showToast(err.message, 'error'); }
       });
 
@@ -4792,7 +5141,7 @@
       document.getElementById('reprocess-btn').addEventListener('click', async () => {
         try {
           const data = await fetchJson('/index/reprocess-scanned', { method: 'POST' });
-          if (!data.job_id) { showToast('Nessun documento scansionato da riprocessare'); return; }
+          if (!data.job_id) { showToast('No scanned documents to reprocess'); return; }
           const statusEl = document.getElementById('index-status');
           const poll = async () => {
             const job = await fetchJson(`/index/status/${data.job_id}`);
@@ -4810,7 +5159,7 @@
       document.getElementById('assign-collection-btn').addEventListener('click', async () => {
         const ids = [...selectedDocIds].map(Number);
         if (!ids.length) return;
-        const name = prompt('Aggiungi a quale collezione?');
+        const name = prompt('Add to which tag?');
         if (!name || !name.trim()) return;
         try {
           let collection = collectionsCache.find(
@@ -4874,37 +5223,69 @@
         function slShortPath(p) { return String(p).split(/[/\\]/).slice(-3).join('/'); }
 
         function slSetActive(idx) {
+          if (!slItems.length) return;
           slActive = Math.max(0, Math.min(idx, slItems.length - 1));
-          slResult.querySelectorAll('.sl-result-item').forEach((el, i) =>
-            el.classList.toggle('active', i === slActive));
+          slResult.querySelectorAll('.spot-item').forEach((el, i) => {
+            const on = i === slActive;
+            el.classList.toggle('active', on);
+            const key = el.querySelector('.spot-key');
+            if (key) key.textContent = on ? '↵' : '⌘↩';
+          });
+        }
+
+        function slBadge(path) {
+          const ext = slExt(path);
+          if (ext === 'pdf') return { cls: 'pdf', label: 'PDF' };
+          if (['doc', 'docx', 'odt', 'rtf', 'pages'].includes(ext)) return { cls: 'doc', label: ext.toUpperCase() };
+          if (['m4a', 'mp3', 'wav', 'flac', 'ogg', 'mp4', 'mov', 'mkv'].includes(ext)) return { cls: 'audio', label: 'AUDIO' };
+          if (['eml', 'mbox', 'msg'].includes(ext)) return { cls: 'mail', label: 'MAIL' };
+          if (['md', 'txt', 'csv', 'xlsx', 'html', 'epub'].includes(ext)) return { cls: 'md', label: ext.toUpperCase() };
+          return { cls: 'doc', label: (ext || 'DOC').toUpperCase() };
         }
 
         function slRender(items) {
-          slItems = items; slActive = -1;
+          slItems = items;
+          slActive = items.length ? 0 : -1;
           if (!items.length) {
             slResult.innerHTML = '<div class="sl-empty">No results found</div>'; return;
           }
-          slResult.innerHTML = items.map((r, i) => `
-            <div class="sl-result-item" data-index="${i}" data-path="${escHtmlSl(r.path)}">
-              <div class="sl-result-title">${escHtmlSl(r.title || slExt(r.path).toUpperCase() + ' document')}</div>
-              <div class="sl-result-snippet">${escHtmlSl(r.text)}</div>
-              <div class="sl-result-meta">
-                <span class="sl-result-type">${escHtmlSl(slExt(r.path) || 'doc')}</span>
-                <span class="sl-result-path" title="${escHtmlSl(r.path)}">${escHtmlSl(slShortPath(r.path))}</span>
-                <span class="sl-result-score">${Math.round(r.score * 100)}%</span>
+          slResult.innerHTML = items.map((r, i) => {
+            const b = slBadge(r.path);
+            const meta = r.metadata || {};
+            const loc = meta.page ? `Page ${meta.page}` : (meta.line_start ? `L${meta.line_start}` : (meta.timestamp || ''));
+            const snippet = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+            const sub = [loc, snippet ? `“${escHtmlSl(snippet)}…”` : ''].filter(Boolean).join(' · ');
+            const title = r.title || String(r.path).split(/[/\\]/).pop();
+            return `
+            <div class="spot-item ${i === 0 ? 'active' : ''}" data-index="${i}" data-path="${escHtmlSl(r.path)}">
+              <span class="file-badge ${b.cls}">${escHtmlSl(b.label)}</span>
+              <div class="spot-body">
+                <div class="spot-title">${escHtmlSl(title)}</div>
+                <div class="spot-sub">${sub || escHtmlSl(r.path)}</div>
               </div>
-            </div>`).join('');
-          slResult.querySelectorAll('.sl-result-item').forEach(el => {
-            el.addEventListener('click', () => slOpen(slItems[parseInt(el.dataset.index)]));
+              <span class="spot-key">${i === 0 ? '↵' : '⌘↩'}</span>
+            </div>`;
+          }).join('');
+          slResult.querySelectorAll('.spot-item').forEach(el => {
+            el.addEventListener('click', ev => slOpen(slItems[parseInt(el.dataset.index)], ev.metaKey || ev.ctrlKey));
             el.addEventListener('mouseenter', () => slSetActive(parseInt(el.dataset.index)));
           });
         }
 
-        async function slOpen(path) {
+        async function slOpen(item, reveal = false) {
+          const isObj = item && typeof item === 'object';
+          const path = isObj ? item.path : item;
+          const meta = (isObj && item.metadata) || {};
           try {
             await fetch('/open', { method: 'POST',
               headers: {'Content-Type':'application/json'},
-              body: JSON.stringify({ path: (item && typeof item === 'object') ? item.path : item, page: ((item && item.metadata) || {}).page || null, line: (((item && item.metadata) || {}).line_start) || null, start_sec: (item && item.metadata && item.metadata.start_sec !== undefined) ? item.metadata.start_sec : null }) });
+              body: JSON.stringify({
+                path,
+                reveal: Boolean(reveal),
+                page: meta.page || null,
+                line: meta.line_start || null,
+                start_sec: meta.start_sec !== undefined ? meta.start_sec : null
+              }) });
           } catch (_) {}
           hideSpotlightOverlay();
         }
@@ -4933,8 +5314,8 @@
         slInput.addEventListener('input', () => {
           clearTimeout(slDebounce);
           const q = slInput.value.trim();
-          if (q.length < 3) { slResult.innerHTML = ''; slItems = []; return; }
-          slDebounce = setTimeout(() => slSearch(slInput.value), 250);
+          if (q.length < 2) { slResult.innerHTML = ''; slItems = []; return; }
+          slDebounce = setTimeout(() => slSearch(slInput.value), 220);
         });
 
         // Use document-level keydown so Escape works even if the input lost focus
@@ -4943,12 +5324,12 @@
           if (e.key === 'Escape') { hideSpotlightOverlay(); return; }
           if (e.key === 'ArrowDown') {
             e.preventDefault(); slSetActive(slActive + 1);
-            slResult.querySelectorAll('.sl-result-item')[slActive]?.scrollIntoView({block:'nearest'});
+            slResult.querySelectorAll('.spot-item')[slActive]?.scrollIntoView({block:'nearest'});
           } else if (e.key === 'ArrowUp') {
             e.preventDefault(); slSetActive(slActive - 1);
-            slResult.querySelectorAll('.sl-result-item')[slActive]?.scrollIntoView({block:'nearest'});
+            slResult.querySelectorAll('.spot-item')[slActive]?.scrollIntoView({block:'nearest'});
           } else if (e.key === 'Enter' && slActive >= 0 && slItems[slActive]) {
-            slOpen(slItems[slActive]);
+            slOpen(slItems[slActive], e.metaKey || e.ctrlKey);
           }
         });
 
