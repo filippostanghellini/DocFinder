@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gc
 import io
 import json
 import logging
@@ -38,13 +39,13 @@ from docfinder.index.jobs import IndexJobQueue, run_index_event
 from docfinder.index.reranker import Reranker
 from docfinder.index.search import Searcher, SearchResult
 from docfinder.index.storage import SQLiteVectorStore
-from docfinder.index.watcher import FolderWatcher, WatchEvent, reconcile
+from docfinder.index.watcher import FolderWatcher, WatchEvent, audit_indexed_documents, reconcile
 from docfinder.ollama import (
     OllamaEmbedder,
     OllamaError,
-    OllamaLLM,
+    OpenAICompatLLM,
     is_local_url,
-    list_ollama_models,
+    list_server_models,
 )
 from docfinder.rag.engine import RAGEngine
 from docfinder.settings import load_settings, normalize_modalities
@@ -71,11 +72,7 @@ def _build_embedder_from_settings() -> EmbeddingModel | OllamaEmbedder:
     modalities = tuple(normalize_modalities(settings.get("embedding_modalities")))
     if settings.get("embedding_backend") == "ollama" and settings.get("ollama_url"):
         ollama_model = settings.get("embedding_model") or ollama_tag_for_modalities(modalities)
-        return OllamaEmbedder(
-            settings["ollama_url"],
-            ollama_model,
-            api_key=settings.get("ollama_api_key") or "",
-        )
+        return OllamaEmbedder(settings["ollama_url"], ollama_model)
     config = AppConfig()
     model_name = settings.get("embedding_model") or config.model_name
     return EmbeddingModel(EmbeddingConfig(model_name=model_name, modalities=modalities))
@@ -179,7 +176,7 @@ async def lifespan(app: FastAPI):
     # Watched-folder sync: start the observer and catch up on offline changes.
     try:
         _start_sync()
-        threading.Thread(target=_startup_reconcile, daemon=True).start()
+        threading.Thread(target=_startup_sync, daemon=True).start()
     except Exception:  # pragma: no cover - defensive
         LOGGER.exception("failed to start folder sync")
     yield
@@ -243,21 +240,27 @@ def _stop_sync() -> None:
     _sync_state.update(watcher=None, queue=None, store=None)
 
 
-def _startup_reconcile() -> None:
-    """Catch up on changes made while the app was closed."""
+def _startup_sync() -> None:
+    """Reconcile watched folders, then audit every indexed file, once per start."""
     try:
         folders = load_settings().get("watched_folders") or []
-        if not folders:
-            return
         if _sync_state.get("queue") is None:
             sync_queue = IndexJobQueue(_sync_runner)
             sync_queue.start()
             _sync_state["queue"] = sync_queue
-        store = _sync_store()
-        count = reconcile(folders, store, on_event=lambda ev: _sync_state["queue"].submit(ev))
-        LOGGER.info("startup reconcile queued %d events", count)
+        submit = _sync_state["queue"].submit
+        if folders:
+            count = reconcile(folders, _sync_store(), on_event=submit)
+            LOGGER.info("startup reconcile queued %d events", count)
+        # Watched folders are covered above; audit the rest of the index.
+        audit_store = SQLiteVectorStore(_resolve_db_path(None), dimension=0)
+        try:
+            count = audit_indexed_documents(audit_store, on_event=submit, skip_folders=folders)
+        finally:
+            audit_store.close()
+        LOGGER.info("startup audit queued %d events", count)
     except Exception:  # pragma: no cover - defensive
-        LOGGER.exception("startup reconcile failed")
+        LOGGER.exception("startup sync failed")
 
 
 class SyncFoldersPayload(BaseModel):
@@ -314,7 +317,7 @@ def sync_reconcile() -> dict:
     return {"events": count}
 
 
-# ── Organization: collections, favorites, saved searches ──────────────────
+# ── Organization: collections, favorites ──────────────────────────────────
 
 
 class CollectionPayload(BaseModel):
@@ -329,13 +332,6 @@ class CollectionDocsPayload(BaseModel):
 
 class FavoritePayload(BaseModel):
     favorite: bool
-    db: Path | None = None
-
-
-class SavedSearchPayload(BaseModel):
-    name: str
-    query: str
-    folders: List[str] = []
     db: Path | None = None
 
 
@@ -476,41 +472,6 @@ async def documents_favorite(document_id: int, payload: FavoritePayload) -> dict
         store.close()
 
 
-@app.get("/saved-searches")
-async def saved_searches_list(db: Path | None = None) -> dict:
-    store = _open_org_store(db)
-    try:
-        return {"searches": store.list_searches()}
-    finally:
-        store.close()
-
-
-@app.post("/saved-searches")
-async def saved_searches_create(payload: SavedSearchPayload) -> dict:
-    store = _open_org_store(payload.db)
-    try:
-        with store.transaction():
-            sid = store.save_search(
-                payload.name.strip(), payload.query.strip(), folders=payload.folders or None
-            )
-        return {"id": sid}
-    finally:
-        store.close()
-
-
-@app.delete("/saved-searches/{search_id}")
-async def saved_searches_delete(search_id: int, db: Path | None = None) -> dict:
-    store = _open_org_store(db)
-    try:
-        with store.transaction():
-            deleted = store.delete_search(search_id)
-        if not deleted:
-            raise HTTPException(status_code=404, detail="Saved search not found")
-        return {"deleted": True}
-    finally:
-        store.close()
-
-
 # ── Notes (post-its) ───────────────────────────────────────────────────────
 
 
@@ -600,7 +561,7 @@ def notes_generate(payload: GenerateNotePayload) -> dict:
             raise HTTPException(status_code=404, detail="Document not found")
         if (
             doc_row["privacy"]
-            and isinstance(_rag_llm, OllamaLLM)
+            and isinstance(_rag_llm, OpenAICompatLLM)
             and not is_local_url(_rag_llm.base_url)
         ):
             raise HTTPException(
@@ -701,7 +662,6 @@ class SettingsPayload(BaseModel):
     embedding_model: str | None = None
     embedding_modalities: List[str] | None = None
     ollama_url: str | None = None
-    ollama_api_key: str | None = None
     llm_backend: str | None = None
     llm_model: str | None = None
     theme: str | None = None
@@ -709,7 +669,6 @@ class SettingsPayload(BaseModel):
 
 class OllamaModelsPayload(BaseModel):
     url: str | None = None
-    api_key: str | None = None
 
 
 _EMBEDDER_RESET_KEYS = (
@@ -717,9 +676,8 @@ _EMBEDDER_RESET_KEYS = (
     "embedding_model",
     "embedding_modalities",
     "ollama_url",
-    "ollama_api_key",
 )
-_LLM_RESET_KEYS = ("llm_backend", "llm_model", "rag_model", "ollama_url", "ollama_api_key")
+_LLM_RESET_KEYS = ("llm_backend", "llm_model", "rag_model", "ollama_url")
 
 
 def _resolve_db_path(db: Path | None) -> Path:
@@ -814,26 +772,27 @@ def _load_rag_llm(model_name: str | None = None) -> None:
     local llama.cpp GGUF pipeline.
     """
     global _rag_llm
+    if _rag_llm is not None:
+        # Free the previous model before loading another: two llama.cpp/Metal
+        # instances at once can crash the process.
+        _rag_llm = None
+        gc.collect()
     settings = load_settings()
-    ollama_llm = (
-        settings.get("llm_backend") == "ollama"
+    server_llm = (
+        settings.get("llm_backend") in ("ollama", "server")
         and bool(settings.get("llm_model"))
         and bool(settings.get("ollama_url"))
     )
-    if ollama_llm:
+    if server_llm:
         _rag_download["status"] = "loading"
         _rag_download["error"] = None
         try:
-            list_ollama_models(settings["ollama_url"], api_key=settings.get("ollama_api_key") or "")
+            list_server_models(settings["ollama_url"])
         except OllamaError as exc:
             _rag_download["status"] = "error"
             _rag_download["error"] = str(exc)
             return
-        _rag_llm = OllamaLLM(
-            settings["ollama_url"],
-            settings["llm_model"],
-            api_key=settings.get("ollama_api_key") or "",
-        )
+        _rag_llm = OpenAICompatLLM(settings["ollama_url"], settings["llm_model"])
         _rag_download["status"] = "ready"
         return
 
@@ -903,13 +862,19 @@ def _schedule_rag_load(model_name: str | None = None) -> None:
 
     async def _run() -> None:
         try:
-            await asyncio.to_thread(_load_rag_llm, model_name)
+            await asyncio.to_thread(_load_rag_llm_locked, model_name)
         except Exception as exc:
             LOGGER.exception("RAG model download/load failed: %s", exc)
             _rag_download["status"] = "error"
             _rag_download["error"] = str(exc)
 
     asyncio.create_task(_run())
+
+
+def _load_rag_llm_locked(model_name: str | None = None) -> None:
+    """Serialize model loads so two servers are never started at the same time."""
+    with _rag_llm_lock:
+        _load_rag_llm(model_name)
 
 
 @app.get("/rag/models")
@@ -957,6 +922,8 @@ async def rag_download(model_name: str | None = None) -> dict:
     """Start downloading and loading the RAG model in background."""
     if _rag_download["status"] in ("downloading", "loading"):
         return {"status": "already_running"}
+    if _rag_llm is not None and model_name is None:
+        return {"status": "ready"}
 
     # Read user preference from settings
     settings = load_settings()
@@ -1002,7 +969,7 @@ async def rag_chat(payload: RAGPayload) -> dict:
 
         if (
             row["privacy"]
-            and isinstance(_rag_llm, OllamaLLM)
+            and isinstance(_rag_llm, OpenAICompatLLM)
             and not is_local_url(_rag_llm.base_url)
         ):
             raise HTTPException(
@@ -1083,6 +1050,7 @@ async def rag_chat(payload: RAGPayload) -> dict:
 
 class AskPayload(BaseModel):
     question: str
+    history: List[dict] = []
     db: Path | None = None
     folders: List[str] = []
     collection_ids: List[int] = []
@@ -1103,7 +1071,7 @@ def _ask_engine(resolved_db: Path) -> tuple[SQLiteVectorStore, RAGEngine]:
 
 def _ask_privacy_blocked(store: SQLiteVectorStore, payload: AskPayload) -> bool:
     """A remote Ollama LLM must not read privacy-marked documents in scope."""
-    if not (isinstance(_rag_llm, OllamaLLM) and not is_local_url(_rag_llm.base_url)):
+    if not (isinstance(_rag_llm, OpenAICompatLLM) and not is_local_url(_rag_llm.base_url)):
         return False
 
     sql = "SELECT COUNT(*) AS n FROM documents d WHERE d.privacy = 1"
@@ -1139,7 +1107,7 @@ def _ask_privacy_blocked(store: SQLiteVectorStore, payload: AskPayload) -> bool:
 
 def _prepared_privacy_blocked(store: SQLiteVectorStore, prepared) -> bool:
     """Defense in depth: never send a retrieved privacy doc to a remote LLM."""
-    if not (isinstance(_rag_llm, OllamaLLM) and not is_local_url(_rag_llm.base_url)):
+    if not (isinstance(_rag_llm, OpenAICompatLLM) and not is_local_url(_rag_llm.base_url)):
         return False
     doc_ids = {
         citation.document_id
@@ -1195,6 +1163,7 @@ async def rag_ask(payload: AskPayload) -> dict:
                 collection_ids=payload.collection_ids or None,
                 favorite=payload.favorite,
                 include_notes=payload.include_notes,
+                history=payload.history,
             )
         if _prepared_privacy_blocked(store, prepared):
             raise HTTPException(
@@ -1216,6 +1185,7 @@ async def rag_ask(payload: AskPayload) -> dict:
         "candidates": prepared.candidates,
         "passages": len(prepared.contexts),
         "confident": prepared.confident,
+        "mode": "history_only" if prepared.history_only else "documents",
     }
 
 
@@ -1250,6 +1220,7 @@ async def rag_ask_stream(payload: AskPayload):
                     collection_ids=payload.collection_ids or None,
                     favorite=payload.favorite,
                     include_notes=payload.include_notes,
+                    history=payload.history,
                 )
             if _prepared_privacy_blocked(store, prepared):
                 events.put(
@@ -1261,6 +1232,7 @@ async def rag_ask_stream(payload: AskPayload):
                 )
                 return
             sources = [asdict(c) for c, _ in prepared.contexts]
+            mode = "history_only" if prepared.history_only else "documents"
             events.put({"type": "status", "state": "reading"})
             events.put(
                 {
@@ -1268,6 +1240,7 @@ async def rag_ask_stream(payload: AskPayload):
                     "sources": sources,
                     "candidates": prepared.candidates,
                     "confident": prepared.confident,
+                    "mode": mode,
                 }
             )
             events.put({"type": "status", "state": "writing"})
@@ -1283,6 +1256,7 @@ async def rag_ask_stream(payload: AskPayload):
                     "sources": sources,
                     "candidates": prepared.candidates,
                     "confident": prepared.confident,
+                    "mode": mode,
                 }
             )
         except Exception as exc:  # pragma: no cover - defensive
@@ -1555,8 +1529,7 @@ def _pick_folder_native() -> str | None:
     """Open a native OS folder picker dialog and return the selected path, or None."""
     if sys.platform == "darwin":
         script = (
-            'POSIX path of (choose folder with prompt '
-            '"Select a folder to index in DocFinder:")'
+            'POSIX path of (choose folder with prompt "Select a folder to index in DocFinder:")'
         )
         proc = subprocess.run(
             ["/usr/bin/osascript", "-e", script],
@@ -1702,28 +1675,23 @@ async def get_settings() -> dict:
 
 def _public_settings(settings: dict) -> dict:
     public = dict(settings)
-    public["has_ollama_api_key"] = bool(public.pop("ollama_api_key", ""))
     public["embedding_modalities"] = normalize_modalities(public.get("embedding_modalities"))
     public["modality_specs"] = list(MODALITY_SPECS.values())
     return public
 
 
-@app.post("/api/ollama/models")
-async def ollama_models(payload: OllamaModelsPayload) -> dict:
-    """List models on an Ollama server. Never raises: returns connected=false on error."""
+@app.post("/api/server/models")
+async def server_models(payload: OllamaModelsPayload) -> dict:
+    """List models on a local OpenAI-compatible server. Never raises."""
     settings = load_settings()
     base_url = payload.url or settings.get("ollama_url") or ""
-    saved_url = (settings.get("ollama_url") or "").rstrip("/")
-    key = payload.api_key
-    if key is None:
-        key = (settings.get("ollama_api_key") or "") if base_url.rstrip("/") == saved_url else ""
     if not base_url:
-        return {"connected": False, "models": [], "error": "No Ollama URL configured"}
+        return {"connected": False, "models": [], "error": "No server URL configured"}
     try:
-        models = await asyncio.to_thread(list_ollama_models, base_url, api_key=key, timeout=5)
+        models = await asyncio.to_thread(list_server_models, base_url, timeout=5)
         return {"connected": True, "models": models, "error": None}
     except OllamaError:
-        return {"connected": False, "models": [], "error": "Could not connect to Ollama server"}
+        return {"connected": False, "models": [], "error": "Could not connect to local server"}
 
 
 @app.post("/index/reindex")
@@ -2023,7 +1991,6 @@ async def update_settings(payload: SettingsPayload) -> dict:
         "embedding_model",
         "embedding_modalities",
         "ollama_url",
-        "ollama_api_key",
         "llm_backend",
         "llm_model",
         "theme",
@@ -2324,9 +2291,11 @@ async def reprocess_scanned(db: Path | None = None) -> dict[str, Any]:
 @app.get("/system/info")
 async def get_system_info() -> dict[str, Any]:
     """Return RAM + runtime backend and indexing strategy details."""
+    from docfinder.ingestion.ocr import ocr_installed
+
     memory = await asyncio.to_thread(_get_memory_info)
     runtime = await asyncio.to_thread(_get_runtime_info)
-    return {**memory, **runtime, "version": DOCFINDER_VERSION}
+    return {**memory, **runtime, "version": DOCFINDER_VERSION, "ocr_installed": ocr_installed()}
 
 
 @app.post("/system/update/check")

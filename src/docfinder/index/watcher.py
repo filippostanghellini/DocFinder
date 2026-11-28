@@ -11,7 +11,7 @@ from typing import Callable, List, Sequence
 
 from watchdog.events import FileSystemEventHandler
 
-from docfinder.utils.files import SUPPORTED_EXTENSIONS
+from docfinder.utils.files import SUPPORTED_EXTENSIONS, compute_sha256
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +211,53 @@ def reconcile(
         if key.startswith(prefixes) and key not in disk_paths:
             events.append(WatchEvent(path=key, kind=_KIND_DELETED))
 
+    for event in events:
+        on_event(event)
+    return len(events)
+
+
+def audit_indexed_documents(
+    store,
+    *,
+    on_event: Callable[[WatchEvent], None],
+    skip_folders: Sequence[str] = (),
+) -> int:
+    """Check every indexed file against disk, cheaply.
+
+    Files whose mtime+size are unchanged are not read. Only when the stat
+    differs is the content hashed: an unchanged hash just refreshes the stored
+    stat, a changed one emits a ``changed`` event. Missing files are deleted.
+    ``skip_folders`` (watched folders) are left to :func:`reconcile`.
+    Returns the number of events emitted.
+    """
+    prefixes = tuple(
+        str(Path(f)).replace("\\", "/").rstrip("/") + "/" for f in skip_folders if Path(f).is_dir()
+    )
+    states = store.list_document_states()
+    events: List[WatchEvent] = []
+    restat: list[tuple[int, float, int]] = []
+    for key, state in states.items():
+        if prefixes and key.startswith(prefixes):
+            continue
+        path = Path(key)
+        try:
+            stat = path.stat()
+        except OSError:
+            events.append(WatchEvent(path=key, kind=_KIND_DELETED))
+            continue
+        if stat.st_mtime == state["mtime"] and stat.st_size == state["size"]:
+            continue
+        try:
+            digest = compute_sha256(path)
+        except OSError:
+            events.append(WatchEvent(path=key, kind=_KIND_DELETED))
+            continue
+        if digest == state["sha256"]:
+            restat.append((state["id"], stat.st_mtime, stat.st_size))
+        else:
+            events.append(WatchEvent(path=key, kind=_KIND_CHANGED))
+    for doc_id, mtime, size in restat:
+        store.update_document_stat(doc_id, mtime, size)
     for event in events:
         on_event(event)
     return len(events)

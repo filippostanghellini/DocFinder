@@ -47,6 +47,7 @@ class Searcher:
         collection_ids: list[int] | None = None,
         favorite: bool | None = None,
         include_notes: bool = False,
+        rerank: bool = True,
     ) -> List[SearchResult]:
         # When reranking, fetch more candidates for the cross-encoder to evaluate
         fetch_k = max(top_k * 3, 30) if self.reranker is not None else top_k
@@ -119,7 +120,7 @@ class Searcher:
         if not candidates:
             return []
 
-        if self.reranker is not None:
+        if self.reranker is not None and rerank:
             reranked = self.reranker.rerank(query, candidates, top_k=top_k)
         else:
             reranked = sorted(candidates, key=lambda c: float(c["score"]), reverse=True)[:top_k]

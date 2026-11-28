@@ -40,8 +40,7 @@ _DEFAULTS: dict = {
     "embedding_model": "",  # empty = AppConfig().model_name
     "embedding_modalities": ["text"],  # ["text"] (270M), + "image" (+170M), + "audio" (+300M)
     "ollama_url": "",
-    "ollama_api_key": "",
-    "llm_backend": "local",  # "local" | "ollama"
+    "llm_backend": "local",  # "local" | "server" (OpenAI-compatible local server)
     "llm_model": "",
     "watched_folders": [],  # folders kept in sync while the app is open
     "ocr_enabled": True,  # OCR scanned PDF pages and images at index time
@@ -74,6 +73,7 @@ def load_settings() -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         merged = {**defaults, **data}
+        merged.pop("ollama_api_key", None)  # removed: API keys are no longer supported
         merged["embedding_modalities"] = normalize_modalities(merged.get("embedding_modalities"))
         merged["watched_folders"] = [
             str(f) for f in (merged.get("watched_folders") or []) if str(f).strip()

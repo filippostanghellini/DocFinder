@@ -723,12 +723,14 @@ class TestRagAsk:
         assert sources[0]["index"] == 1
 
     def test_rag_ask_privacy_blocks_remote_ollama(self, tmp_path, monkeypatch):
-        from docfinder.ollama import OllamaLLM
+        from docfinder.ollama import OpenAICompatLLM
 
         db_path = self._seed_store(tmp_path, privacy=True)
         monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
         monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
-        monkeypatch.setattr("docfinder.web.app._rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+        monkeypatch.setattr(
+            "docfinder.web.app._rag_llm", OpenAICompatLLM("http://10.0.0.5:11434", "m")
+        )
 
         resp = client.post(
             "/rag/ask",
@@ -934,7 +936,7 @@ class TestSync:
 
 
 class TestOrganizationRoutes:
-    """Collections, favorites and saved searches endpoints."""
+    """Collections and favorites endpoints."""
 
     def _seed_doc(self, tmp_path, path, text=" contenuto "):
         from docfinder.models import ChunkRecord, DocumentMetadata
@@ -993,24 +995,6 @@ class TestOrganizationRoutes:
         docs = client.get("/documents", params={"db": str(db_path)}).json()
         first = docs["documents"][0] if isinstance(docs, dict) else docs[0]
         assert first["favorite"] is True
-
-    def test_saved_searches_crud(self, tmp_path):
-        db_path = self._seed_doc(tmp_path, "/tmp/a.pdf")
-        resp = client.post(
-            "/saved-searches",
-            json={"name": "Rinnovi", "query": "rinnovo", "folders": ["/tmp"], "db": str(db_path)},
-        )
-        assert resp.status_code == 200
-        sid = resp.json()["id"]
-
-        resp = client.get("/saved-searches", params={"db": str(db_path)})
-        assert resp.json()["searches"][0]["name"] == "Rinnovi"
-        assert resp.json()["searches"][0]["folders"] == ["/tmp"]
-
-        assert (
-            client.delete(f"/saved-searches/{sid}", params={"db": str(db_path)}).status_code == 200
-        )
-        assert client.get("/saved-searches", params={"db": str(db_path)}).json()["searches"] == []
 
 
 class TestNotesRoutes:
@@ -1091,12 +1075,12 @@ class TestNotesRoutes:
         assert "rinnovo" in resp.json()["draft"].lower()
 
     def test_notes_generate_privacy_blocks_remote_ollama(self, tmp_path, monkeypatch):
-        from docfinder.ollama import OllamaLLM
+        from docfinder.ollama import OpenAICompatLLM
         from docfinder.web import app as webapp
 
         db_path = self._seed_doc(tmp_path, "/tmp/a.pdf", privacy=True)
         monkeypatch.setattr(webapp, "_get_embedder", lambda: self._fake_embedder())
-        monkeypatch.setattr(webapp, "_rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+        monkeypatch.setattr(webapp, "_rag_llm", OpenAICompatLLM("http://10.0.0.5:11434", "m"))
 
         resp = client.post(
             "/notes/generate",
@@ -1150,12 +1134,14 @@ class TestPrivacyScopeRegression:
         return embedder
 
     def test_trailing_slash_folder_still_blocks_remote_llm(self, tmp_path, monkeypatch):
-        from docfinder.ollama import OllamaLLM
+        from docfinder.ollama import OpenAICompatLLM
 
         db_path, folder = self._seed(tmp_path)
         monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
         monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
-        monkeypatch.setattr("docfinder.web.app._rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+        monkeypatch.setattr(
+            "docfinder.web.app._rag_llm", OpenAICompatLLM("http://10.0.0.5:11434", "m")
+        )
 
         resp = client.post(
             "/rag/ask",
@@ -1168,14 +1154,16 @@ class TestPrivacyScopeRegression:
         assert resp.status_code == 403
 
     def test_out_of_scope_privacy_note_not_used_with_remote_llm(self, tmp_path, monkeypatch):
-        from docfinder.ollama import OllamaLLM
+        from docfinder.ollama import OpenAICompatLLM
 
         db_path, _ = self._seed(tmp_path, privacy=True, favorite=False, note=True)
         fake_llm = MagicMock()
         fake_llm.chat.return_value = "senza fonti [1]"
         monkeypatch.setattr("docfinder.web.app._get_embedder", lambda: self._fake_embedder())
         monkeypatch.setattr("docfinder.web.app._get_reranker", lambda: None)
-        monkeypatch.setattr("docfinder.web.app._rag_llm", OllamaLLM("http://10.0.0.5:11434", "m"))
+        monkeypatch.setattr(
+            "docfinder.web.app._rag_llm", OpenAICompatLLM("http://10.0.0.5:11434", "m")
+        )
 
         resp = client.post(
             "/rag/ask",

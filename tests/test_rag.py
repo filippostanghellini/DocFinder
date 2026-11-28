@@ -11,7 +11,12 @@ import pytest
 from docfinder.index.search import SearchResult
 from docfinder.index.storage import SQLiteVectorStore
 from docfinder.models import ChunkRecord, DocumentMetadata
-from docfinder.rag.engine import _SMALL_DOC_THRESHOLD, RAGEngine
+from docfinder.rag.engine import (
+    _SMALL_DOC_THRESHOLD,
+    RAGEngine,
+    _clean_answer,
+    _reference_hint,
+)
 from docfinder.rag.llm import MODEL_TIERS, select_model
 
 
@@ -684,6 +689,76 @@ class TestRagAnswer:
         finally:
             store.close()
 
+    def test_followup_uses_context_query(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            low = [_hit("/tmp/a.pdf", "Doc A", 5, 0.04, "poco pertinente", page=6)]
+            high = [_hit("/tmp/a.pdf", "Doc A", 0, 0.80, "rinnovo automatico", page=1)]
+            searcher = MagicMock()
+            searcher.search.side_effect = lambda query, **kwargs: (
+                low if query == "E il secondo?" else high
+            )
+            searcher.reranker = None
+            engine = RAGEngine(searcher, store, MagicMock())
+
+            history = [
+                {"role": "user", "content": "Quali sono le clausole?"},
+                {"role": "assistant", "content": "La prima è il rinnovo [1]."},
+            ]
+            prepared = engine.prepare("E il secondo?", history=history)
+
+            assert prepared.confident is True
+            assert prepared.history_only is False
+            assert prepared.contexts
+            assert prepared.history[1]["content"] == "La prima è il rinnovo ."
+            queries = [call.args[0] for call in searcher.search.call_args_list]
+            assert "E il secondo?" in queries
+            assert any("Quali sono le clausole?" in query for query in queries)
+        finally:
+            store.close()
+
+    def test_low_confidence_with_history_answers_from_conversation(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            low = [_hit("/tmp/a.pdf", "Doc A", 0, 0.04, "poco pertinente")]
+            engine = self._engine(store, low, "Come detto, il secondo è X [2].")
+            engine.searcher.reranker = None
+            history = [
+                {"role": "user", "content": "Quali sono le clausole?"},
+                {"role": "assistant", "content": "La prima è il rinnovo [1]."},
+            ]
+
+            prepared = engine.prepare("E il secondo?", history=history)
+            assert prepared.history_only is True
+            assert prepared.confident is False
+
+            answer = engine.generate(prepared)
+
+            assert answer == "Come detto, il secondo è X ."
+            engine.llm.chat.assert_called_once()
+            messages = engine.llm.chat.call_args[0][0]
+            prompt = messages[-1]["content"]
+            assert "La prima è il rinnovo ." in prompt
+            assert "[1]" not in prompt
+        finally:
+            store.close()
+
+    def test_far_below_passages_are_dropped(self, tmp_path):
+        store = self._store_two_docs(tmp_path)
+        try:
+            results = [
+                _hit("/tmp/a.pdf", "Doc A", 0, 0.90, "rinnovo annuale"),
+                _hit("/tmp/b.pdf", "Doc B", 0, 0.05, "poco pertinente"),
+                _hit("/tmp/b.pdf", "Doc B", 1, 0.01, "irrilevante"),
+            ]
+            engine = self._engine(store, results, "Risposta [1].")
+
+            out = engine.answer("rinnovo")
+
+            assert [str(source.path) for source in out.sources] == ["/tmp/a.pdf"]
+        finally:
+            store.close()
+
     def test_answer_strips_invalid_citation_markers(self, tmp_path):
         store = self._store_two_docs(tmp_path)
         try:
@@ -718,6 +793,47 @@ class TestRagAnswer:
             engine.llm.chat.assert_not_called()
         finally:
             store.close()
+
+
+class TestReferenceHint:
+    """Deterministic reference resolution for small models."""
+
+    def _history(self):
+        return [
+            {"role": "user", "content": "Elenca i recettori."},
+            {
+                "role": "assistant",
+                "content": "1. Meissner corpuscles\n2. Ruffini corpuscles\n3. Merkel disks",
+            },
+        ]
+
+    def test_ordinal_maps_to_previous_list_item(self):
+        hint = _reference_hint(self._history(), "Approfondisci il secondo.")
+        assert "Ruffini" in hint
+        assert "item 2" in hint
+
+    def test_last_maps_to_final_item(self):
+        hint = _reference_hint(self._history(), "E l'ultimo?")
+        assert "Merkel" in hint
+
+    def test_prepositional_secondo_is_ignored(self):
+        hint = _reference_hint(self._history(), "Secondo il documento, cosa succede?")
+        assert hint == ""
+
+    def test_long_question_with_second_is_ignored(self):
+        hint = _reference_hint(self._history(), "What is the second law of thermodynamics?")
+        assert hint == ""
+
+    def test_clean_answer_strips_context_echo(self):
+        raw = "La risposta [1].\n\nCita dei passaggi: Context: [1] Document: x"
+        assert _clean_answer(raw) == "La risposta [1]."
+
+    def test_clean_answer_strips_bold_echo(self):
+        raw = "La risposta [1].\n\n**Cita dei passaggi:**\n\nContext: [1] Document: x"
+        assert _clean_answer(raw) == "La risposta [1]."
+
+    def test_clean_answer_strips_answer_prefix(self):
+        assert _clean_answer("Answer: testo") == "testo"
 
 
 class TestLocalLLMChatStream:

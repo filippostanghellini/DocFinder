@@ -1047,7 +1047,6 @@ class TestSchemaV3:
             for table in (
                 "collections",
                 "document_collections",
-                "saved_searches",
                 "document_notes",
             ):
                 found = store.connection.execute(
@@ -1127,7 +1126,7 @@ def _make_doc(path: str, sha: str) -> DocumentMetadata:
 
 
 class TestOrganization:
-    """Collections, favorites, saved searches."""
+    """Collections and favorites."""
 
     def _two_docs(self, store):
         id_a, _ = store.init_document(_make_doc("/tmp/a.pdf", "sa"))
@@ -1211,22 +1210,6 @@ class TestOrganization:
                 "SELECT favorite FROM documents WHERE id = ?", (a,)
             ).fetchone()["favorite"]
             assert val == 0
-        finally:
-            store.close()
-
-    def test_saved_search_crud(self, tmp_path):
-        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
-        try:
-            sid = store.save_search("Rinnovi", "clausola di rinnovo", folders=["/tmp/docs"])
-            searches = store.list_searches()
-            assert len(searches) == 1
-            assert searches[0]["name"] == "Rinnovi"
-            assert searches[0]["query"] == "clausola di rinnovo"
-            assert searches[0]["folders"] == ["/tmp/docs"]
-
-            assert store.delete_search(sid) is True
-            assert store.list_searches() == []
-            assert store.delete_search(sid) is False
         finally:
             store.close()
 

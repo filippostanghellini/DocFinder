@@ -81,6 +81,7 @@
       }
 
       * { box-sizing: border-box; margin: 0; padding: 0; }
+      [hidden] { display: none !important; }
 
       body {
         background: var(--bg-0);
@@ -552,7 +553,6 @@
       .btn-primary:hover:not(:disabled) {
         background: var(--primary-hover);
         box-shadow: 0 4px 12px var(--primary-glow);
-        transform: translateY(-1px);
       }
 
       .btn-secondary {
@@ -854,7 +854,12 @@
         align-self: flex-start;
         background: var(--bg-2);
         color: var(--text-0);
+        white-space: normal;
       }
+      .chat-msg.assistant .ask-answer-text { font-size: inherit; line-height: inherit; }
+      .chat-msg.assistant .ask-answer-text > :first-child { margin-top: 0; }
+      .chat-msg.assistant .ask-answer-text > :last-child { margin-bottom: 0; }
+      .chat-msg.assistant .ask-answer-text code { background: var(--bg-1); }
       .chat-msg.system {
         align-self: center;
         background: var(--bg-3);
@@ -1129,6 +1134,19 @@
       .modal-text  { color: var(--text-2); font-size: 0.85rem; margin-bottom: 1rem; line-height: 1.5; }
 
       .modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+
+      [data-tip] { position: relative; }
+      [data-tip]::after {
+        content: attr(data-tip);
+        position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 10;
+        width: max-content; max-width: 230px; white-space: normal; text-align: left;
+        background: var(--text-0); color: var(--bg-1);
+        font-size: 11.5px; font-weight: 500; line-height: 1.45;
+        padding: 7px 9px; border-radius: 7px; box-shadow: var(--shadow-md);
+        opacity: 0; visibility: hidden; pointer-events: none;
+        transition: opacity .12s, visibility .12s;
+      }
+      [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; }
 
       /* ── Bulk actions ─────────────────────────────────────────────────────── */
       .select-all-bar {
@@ -1610,9 +1628,12 @@
       #preview-drawer.open { transform: translateX(0); }
       .preview-head { display: flex; align-items: center; justify-content: space-between; padding: 0.8rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.8rem; font-weight: 600; color: var(--text-2); }
       .preview-body { flex: 1; overflow: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.9rem; }
+      /* Keep tall pages/notes at their real height so the body can scroll;
+         without this the flex children shrink and clip the PDF page. */
+      .preview-body > * { flex-shrink: 0; }
       .preview-page { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
       .preview-page img { display: block; width: 100%; }
-      .preview-hl { position: absolute; background: rgba(250, 204, 21, 0.35); box-shadow: inset 2px 0 0 var(--primary); border-radius: 2px; pointer-events: none; }
+      .preview-hl { position: absolute; background: rgba(250, 204, 21, 0.28); border-radius: 0; box-shadow: none; pointer-events: none; }
       .preview-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; line-height: 1.6; white-space: pre-wrap; color: var(--text-1); background: var(--bg-2); border-radius: var(--radius-sm); padding: 0.8rem; max-height: 55vh; overflow: auto; }
       .preview-text mark { background: #fde68a; color: inherit; border-radius: 2px; padding: 0 2px; }
       .preview-foot { border-top: 1px solid var(--border); padding: 0.7rem 1rem; display: flex; gap: 0.5rem; }
@@ -1888,6 +1909,8 @@
       .res-snip { font-size: 10.5px; color: var(--text-2); line-height: 1.5; margin-top: 5px; }
       .res-snip mark { background: var(--mark, #fef3c7); color: inherit; border-radius: 2px; padding: 0 2px; }
       .res-actions { display: flex; gap: 10px; margin-top: 7px; font-size: 9px; font-weight: 600; color: var(--primary); align-items: center; flex-wrap: wrap; }
+      .res-actions button { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+      .res-actions button:hover { text-decoration: underline; }
       .res-actions .ask-doc-link { display: inline-flex; align-items: center; gap: 4px; }
       .res-actions .ask-doc-link svg { width: 11px; height: 11px; }
       .res-score { font-size: 9px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -1905,11 +1928,8 @@
       .note-count { font-size: 7.5px; color: #a16207; background: #fef3c7; border-radius: 3px; padding: 1px 4px; margin-left: 4px; }
       .coll-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; color: var(--text-2); border: 1px solid var(--border); background: var(--bg-2); border-radius: 999px; padding: 2px 7px; cursor: pointer; position: relative; }
       .coll-chip .swatch { width: 6px; height: 6px; border-radius: 2px; background: var(--primary); }
-      .coll-picker { position: absolute; top: 24px; left: 0; z-index: 40; width: 210px; background: var(--bg-1); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-lg); padding: 7px; }
-      .coll-picker .pk-title { font-size: 8.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); font-weight: 700; padding: 2px 6px 5px; }
-      .coll-picker .pk-row { display: flex; align-items: center; gap: 7px; font-size: 10.5px; color: var(--text-0); padding: 5px 6px; border-radius: 6px; cursor: pointer; }
-      .coll-picker .pk-row:hover { background: var(--bg-2); }
-      .coll-picker .pk-new { display: flex; gap: 6px; font-size: 10px; color: var(--primary); font-weight: 600; padding: 6px; border-top: 1px solid var(--border); margin-top: 4px; cursor: pointer; }
+      #tag-picker-modal .pk-row { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-0); padding: 7px 6px; border-radius: 6px; cursor: pointer; }
+      #tag-picker-modal .pk-row:hover { background: var(--bg-2); }
       .index-panel { border: 1px solid var(--border); background: var(--bg-1); border-radius: 11px; padding: 11px 12px; margin-bottom: 12px; }
       .index-panel .ix-head { display: flex; align-items: center; gap: 8px; font-size: 10.5px; font-weight: 650; }
       .index-panel .ix-status { font-size: 9px; color: var(--text-3); display: inline-flex; gap: 5px; align-items: center; }
@@ -1981,14 +2001,26 @@
       body { font-size: 13.5px; line-height: 1.45; background: var(--bg-1); }
 
       .app-shell { grid-template-columns: 232px minmax(0, 1fr); background: var(--bg-1); }
-      .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr) 334px; }
+      .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr) var(--preview-w, 334px); }
       .app-shell.preview-open #preview-drawer { display: flex; }
       #preview-drawer {
-        display: none; position: static; width: auto; height: auto;
+        display: none; position: relative; width: auto; height: auto;
         transform: none; box-shadow: none; z-index: auto;
         border-left: 1px solid var(--border); background: var(--bg-0);
       }
       #preview-drawer.open { transform: none; }
+      .preview-resizer {
+        position: absolute; left: -4px; top: 0; bottom: 0; width: 8px;
+        cursor: col-resize; z-index: 2; touch-action: none;
+      }
+      .preview-resizer::after {
+        content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px;
+        border-radius: 2px; background: transparent; transition: background .15s;
+      }
+      .preview-resizer:hover::after,
+      .preview-resizer:focus-visible::after,
+      body.preview-resizing .preview-resizer::after { background: var(--primary); }
+      body.preview-resizing { user-select: none; }
 
       /* Sidebar */
       .sidebar { background: var(--bg-0); padding: 16px 12px 14px; gap: 2px; overflow-y: auto; }
@@ -1999,7 +2031,7 @@
       }
       .brand-icon {
         width: 24px; height: 24px; border-radius: 6px;
-        background: var(--primary-light); color: var(--primary);
+        background: var(--primary-light); color: var(--text-0);
         display: inline-flex; align-items: center; justify-content: center;
       }
       .sidebar-new-chat {
@@ -2008,21 +2040,11 @@
         border-radius: 9px; font-size: 13px; font-weight: 500;
         box-shadow: 0 2px 8px rgba(84, 72, 232, .25);
       }
-      .sidebar-new-chat kbd {
-        background: rgba(255,255,255,.18); color: #fff;
-        border-radius: 5px; padding: 1px 6px; font-size: 11px; font-family: inherit;
-      }
       .sidebar .tab {
         min-height: 36px; padding: 7px 10px; border-radius: 8px;
         font-size: 13px; font-weight: 500; color: var(--text-1);
       }
       .sidebar .tab.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
-      .sidebar .tab kbd, .sidebar .tab .tab-count {
-        margin-left: auto; font-size: 11px; font-weight: 500;
-        color: var(--text-3); background: var(--bg-1);
-        padding: 1px 6px; border-radius: 5px; font-family: inherit;
-      }
-      .sidebar .tab.active kbd { background: rgba(84, 72, 232, .12); color: var(--primary); }
       .sidebar-label {
         margin: 18px 10px 6px; font-size: 10.5px; font-weight: 600;
         letter-spacing: .07em; color: var(--text-3);
@@ -2158,7 +2180,13 @@
 
       @media (max-width: 980px) {
         .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr); }
-        .app-shell.preview-open #preview-drawer { display: none; }
+        /* No room for a third column: the preview becomes an overlay instead
+           of disappearing (Open preview / Note must still do something). */
+        .app-shell.preview-open #preview-drawer {
+          display: flex; position: fixed; top: 0; right: 0; bottom: 0;
+          width: min(var(--preview-w, 420px), 92vw); height: auto; z-index: 300;
+          box-shadow: var(--shadow-xl);
+        }
       }
     </style>
   </head>
@@ -2215,26 +2243,28 @@
       <aside class="sidebar" aria-label="Navigation">
         <div class="brand">
           <span class="brand-icon">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-              <path d="M2 6c3-2 6-2 9 0s6 2 9 0"/><path d="M2 12c3-2 6-2 9 0s6 2 9 0"/><path d="M2 18c3-2 6-2 9 0s6 2 9 0"/>
+            <svg class="wave-mark" width="17" height="17" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
             </svg>
           </span>
           DocFinder
         </div>
         <button class="btn btn-primary sidebar-new-chat" id="sidebar-new-chat" type="button">
-          <span>＋ New chat</span><kbd>⌘N</kbd>
+          <span>＋ New chat</span>
         </button>
         <button class="tab active" data-tab="ask" role="tab" aria-selected="true">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l2-5.4a8.4 8.4 0 1 1 16-4.1Z" stroke="currentColor" stroke-width="1.4" transform="scale(0.7) translate(1,1)"/></svg>
-          <span class="tab-label">Ask</span><kbd>⌘1</kbd>
+          <span class="tab-label">Ask</span>
         </button>
         <button class="tab" data-tab="search" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <span class="tab-label">Search</span><kbd>⌘2</kbd>
+          <span class="tab-label">Search</span>
         </button>
         <button class="tab" data-tab="documents" role="tab" aria-selected="false">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-          <span class="tab-label">Library</span><span class="tab-count" id="sidebar-doc-count">0</span>
+          <span class="tab-label">Library</span>
         </button>
 
         <div class="sidebar-label">Tags <button id="sidebar-new-collection" aria-label="New tag">＋</button></div>
@@ -2256,7 +2286,7 @@
       <!-- ── Ask your library ─────────────────────────────────────────────── -->
       <div id="ask-section" class="section active" role="tabpanel">
         <header class="main-head">
-          <div><h1>Ask your library</h1><p id="ask-subtitle">100% local · answers with cited sources</p></div>
+          <div><h1>Ask your library</h1></div>
           <div class="head-actions">
             <span class="head-chip"><span class="dot"></span><span id="ask-model-chip">Local model</span></span>
             <button class="btn btn-secondary btn-sm" id="ask-new-btn" type="button">New chat</button>
@@ -2280,8 +2310,7 @@
       <!-- ── Search ───────────────────────────────────────────────────────── -->
       <div id="search-section" class="section" role="tabpanel">
         <header class="main-head">
-          <div><h1>Search your library</h1><p id="search-subtitle">Hybrid search + rerank · 100% local</p></div>
-          <div class="head-actions"><button class="btn btn-secondary btn-sm" id="save-search-btn" type="button">Save search</button></div>
+          <div><h1>Search your library</h1></div>
         </header>
         <form id="search-form">
           <div class="searchbar">
@@ -2321,7 +2350,7 @@
         <header class="main-head">
           <div><h1>Library</h1><p id="library-subtitle">0 documents · 0 tags</p></div>
           <div class="head-actions">
-            <button id="cleanup-btn" class="btn btn-secondary btn-sm" title="Remove documents whose files no longer exist">
+            <button id="cleanup-btn" class="btn btn-secondary btn-sm" data-tip="Removes documents whose files no longer exist on disk.">
               Clean up
             </button>
             <button id="new-collection-btn" class="btn btn-secondary btn-sm" type="button">＋ Tag</button>
@@ -2334,7 +2363,6 @@
           <button type="button" class="chip" data-lib-filter="favorite">★ Favorites <span id="count-fav"></span></button>
           <span id="lib-collection-chips"></span>
           <button type="button" class="chip" data-lib-filter="notes">With notes <span id="count-notes"></span></button>
-          <button type="button" class="chip" id="saved-search-chip" style="display:none;border-style:dashed"></button>
         </div>
         <select id="docs-privacy-filter" style="display:none;">
           <option value="all" selected>All</option>
@@ -2494,12 +2522,12 @@
           </div>
         </div>
 
-        <!-- ── Models & Ollama ─────────────────────────────────────────── -->
+        <!-- ── Models & Local Server ────────────────────────────────────── -->
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-              Models & Ollama
+              Models &amp; Local Server
             </h2>
           </div>
 
@@ -2544,22 +2572,16 @@
 
           <div class="setting-row">
             <div class="setting-info">
-              <span class="setting-label">Ollama server URL</span>
-              <span class="setting-sub">Default local instance: http://127.0.0.1:11434</span>
+              <span class="setting-label">Local server URL</span>
+              <span class="setting-sub">OpenAI-compatible: Ollama :11434, LM Studio :1234, llama.cpp :8080</span>
             </div>
-            <input id="ollama-url" type="text" class="form-input" style="width:260px;" placeholder="http://127.0.0.1:11434" autocomplete="off" spellcheck="false" />
+            <input id="ollama-url" type="text" class="form-input" style="width:260px;" placeholder="http://127.0.0.1:1234" autocomplete="off" spellcheck="false" />
           </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-label">API key</span>
-              <span class="setting-sub">Optional, for remote Ollama providers</span>
-            </div>
-            <input id="ollama-api-key" type="password" class="form-input" style="width:260px;" placeholder="None" autocomplete="off" />
+          <div style="display:flex; gap:0.4rem; margin-top:0.4rem;">
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-url="http://127.0.0.1:11434">Ollama</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-url="http://127.0.0.1:1234">LM Studio</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-url="http://127.0.0.1:8080">llama.cpp</button>
           </div>
-          <label style="display:block; margin:0.4rem 0 0 0; font-size:0.78rem; color:var(--text-2);">
-            <input id="clear-ollama-api-key" type="checkbox" /> Clear saved API key
-          </label>
 
           <div style="display:flex; gap:0.5rem; align-items:center; margin-top:0.5rem;">
             <button id="ollama-test-btn" class="btn btn-secondary btn-sm">Test connection</button>
@@ -2574,7 +2596,7 @@
               </div>
               <select id="embedding-backend-select" class="form-input" style="width:200px;">
                 <option value="local">Local (built-in)</option>
-                <option value="ollama">Ollama</option>
+                <option value="ollama">Ollama (embeddings)</option>
               </select>
             </div>
 
@@ -2597,13 +2619,13 @@
               </div>
               <select id="llm-backend-select" class="form-input" style="width:200px;">
                 <option value="local">Local (GGUF)</option>
-                <option value="ollama">Ollama</option>
+                <option value="server">Local server (OpenAI-compatible)</option>
               </select>
             </div>
 
             <div class="setting-row" id="llm-model-row" style="display:none;">
               <div class="setting-info">
-                <span class="setting-label">Ollama chat model</span>
+                <span class="setting-label">Server chat model</span>
               </div>
               <select id="llm-model-select" class="form-input" style="width:260px;"></select>
             </div>
@@ -2641,6 +2663,8 @@
     </main>
 
     <div id="preview-drawer" role="dialog" aria-label="Document preview" aria-hidden="true">
+      <div id="preview-resizer" class="preview-resizer" role="separator"
+           aria-orientation="vertical" aria-label="Resize preview" tabindex="0"></div>
       <div class="preview-head">
         <span id="preview-title">Preview</span>
         <button class="btn btn-secondary btn-sm" id="preview-close" type="button">×</button>
@@ -2677,15 +2701,14 @@
             </span>
           </label>
           <div id="privacy-note" style="display:none; font-size:0.78rem; color:var(--warning); margin-top:0.4rem;">
-            100% Local requires a local embedding model &mdash; switch it in Settings &rarr; Models &amp; Ollama.
+            100% Local requires a local embedding model &mdash; switch it in Settings &rarr; Models &amp; Local Server.
           </div>
           <div id="folder-preview" class="folder-preview" style="display:none;"></div>
           <div id="index-status" style="margin-top:0.5rem;"></div>
           <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
             <span style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" title="Keep this folder in sync">Watch</button>
-              <button type="button" id="sync-now-btn" class="btn btn-secondary btn-sm" type="button">Sync now</button>
-              <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" title="Reprocess scanned PDFs with OCR">OCR scans</button>
+              <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" data-tip="Keeps this folder in sync: new, changed or deleted files are updated automatically.">Watch</button>
+              <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" data-tip="Re-reads scanned PDFs with OCR so you can search the text inside images." hidden>OCR scans</button>
             </span>
             <span style="display:flex;gap:8px;">
               <button type="button" class="btn btn-secondary" id="cancel-index-modal-btn">Close</button>
@@ -2718,6 +2741,19 @@
           <button class="btn btn-secondary" id="cancel-delete">Cancel</button>
           <button class="btn btn-danger" id="confirm-delete">Delete</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ── Tag picker modal ─────────────────────────────────────────────────── -->
+    <div id="tag-picker-modal" class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal" style="max-width:340px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <h3 class="modal-title" style="margin:0;">Tags</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="close-tag-picker">×</button>
+        </div>
+        <div id="tag-picker-list" style="display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto;"></div>
+        <button type="button" id="tag-picker-new" class="btn btn-secondary btn-sm" style="margin-top:10px;width:100%;">＋ New tag…</button>
+        <div id="tag-picker-new-editor" style="margin-top:8px;"></div>
       </div>
     </div>
 
@@ -2776,6 +2812,8 @@
         .then(d => {
           systemInfo = d;
           renderRuntimeInfo();
+          const ocrBtn = document.getElementById('reprocess-btn');
+          if (ocrBtn) ocrBtn.hidden = !d.ocr_installed;
         })
         .catch(() => {});
 
@@ -2956,9 +2994,9 @@
         const ext = (r.path.split('.').pop() || 'FILE').toUpperCase();
         const pct = Math.round((r.score || 0) * 100);
         const note = r.kind === 'note';
-        const pageArg = meta.page ? Number(meta.page) : 'null';
-        const lineArg = meta.line_start ? Number(meta.line_start) : 'null';
-        const secArg = meta.start_sec !== undefined ? Number(meta.start_sec) : 'null';
+        const pageArg = meta.page ? Number(meta.page) : null;
+        const lineArg = meta.line_start ? Number(meta.line_start) : null;
+        const secArg = meta.start_sec !== undefined ? Number(meta.start_sec) : null;
         const where = [meta.page ? `page ${meta.page}` : '',
                        meta.line_start ? `lines ${meta.line_start}+` : '',
                        meta.timestamp ? meta.timestamp : '',
@@ -2974,14 +3012,18 @@
             <div class="res-meta">${escHtml(where)}</div>
             <div class="res-snip">${escHtml(r.text || '')}</div>
             <div class="res-actions">
-              <span data-act="preview">Open preview</span>
-              <span data-act="open">Open file</span>
-              <span data-act="reveal">In Finder</span>
-              <span data-act="note">＋ Note</span>
-              <span data-act="chat" class="ask-doc-link">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M2 6c3-2 6-2 9 0s6 2 9 0"/><path d="M2 12c3-2 6-2 9 0s6 2 9 0"/><path d="M2 18c3-2 6-2 9 0s6 2 9 0"/></svg>
+              <button type="button" data-act="preview">Open preview</button>
+              <button type="button" data-act="open">Open file</button>
+              <button type="button" data-act="reveal">In Finder</button>
+              <button type="button" data-act="note">＋ Note</button>
+              <button type="button" data-act="chat" class="ask-doc-link">
+                <svg class="wave-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/>
+                  <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round"/>
+                  <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/>
+                </svg>
                 Ask
-              </span>
+              </button>
             </div>
           </div>`;
         const preview = li.querySelector('[data-act="preview"]');
@@ -3451,7 +3493,6 @@
           bulkActions.style.display = 'none';
           docsContainer.innerHTML = `
             <div class="empty-state">
-              <div class="icon">🛑</div>
               <p>No documents match this filter</p>
             </div>`;
           return;
@@ -3543,7 +3584,7 @@
         docsContainer.querySelectorAll('.coll-chip[data-doc]').forEach(chip => {
           chip.addEventListener('click', event => {
             event.stopPropagation();
-            openCollectionPicker(chip, Number(chip.dataset.doc));
+            openTagPicker(Number(chip.dataset.doc));
           });
         });
       }
@@ -3556,7 +3597,6 @@
         set('count-all', cachedDocuments.length);
         set('count-fav', cachedDocuments.filter(d => d.favorite).length);
         set('count-notes', cachedDocuments.filter(d => (d.note_count || 0) > 0).length);
-        set('sidebar-doc-count', cachedDocuments.length);
         set('sync-sub', `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'}`);
         const libSub = document.getElementById('library-subtitle');
         if (libSub) libSub.textContent = `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'} · ${collectionsCache.length} tag${collectionsCache.length === 1 ? '' : 's'}`;
@@ -4113,8 +4153,6 @@
 
       // ── Models & Ollama settings ────────────────────────────────────────
       const ollamaUrlInput    = document.getElementById('ollama-url');
-      const ollamaApiKeyInput = document.getElementById('ollama-api-key');
-      const clearOllamaApiKey = document.getElementById('clear-ollama-api-key');
       const ollamaTestBtn     = document.getElementById('ollama-test-btn');
       const ollamaStatus      = document.getElementById('ollama-status');
       const ollamaModelsSection = document.getElementById('ollama-models-section');
@@ -4136,9 +4174,9 @@
       function updateOllamaRows() {
         const hasModels = ollamaModels.length > 0;
         const embOllama = embeddingBackendSelect.value === 'ollama';
-        const llmOllama = llmBackendSelect.value === 'ollama';
+        const llmServer = llmBackendSelect.value === 'server';
         embeddingModelRow.style.display = embOllama && hasModels ? '' : 'none';
-        llmModelRow.style.display = llmOllama && hasModels ? '' : 'none';
+        llmModelRow.style.display = llmServer && hasModels ? '' : 'none';
         const embChanged = embOllama !== (savedEmbeddingBackend === 'ollama')
           || (embOllama && embeddingModelSelect.value !== savedEmbeddingModel);
         embeddingReindexNote.style.display = embChanged ? '' : 'none';
@@ -4172,13 +4210,10 @@
           return;
         }
         try {
-          const res = await fetch(`${apiBase}/api/ollama/models`, {
+          const res = await fetch(`${apiBase}/api/server/models`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              url,
-              api_key: clearOllamaApiKey.checked ? '' : (ollamaApiKeyInput.value || null),
-            }),
+            body: JSON.stringify({ url }),
           });
           const data = await res.json();
           if (data.connected) {
@@ -4201,6 +4236,13 @@
         updateOllamaRows();
       });
 
+      document.querySelectorAll('[data-preset-url]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ollamaUrlInput.value = btn.dataset.presetUrl;
+          ollamaTestBtn.click();
+        });
+      });
+
       embeddingBackendSelect.addEventListener('change', updateOllamaRows);
       embeddingModelSelect.addEventListener('change', updateOllamaRows);
       llmBackendSelect.addEventListener('change', updateOllamaRows);
@@ -4215,12 +4257,11 @@
         if (modalityAudioCb && modalityAudioCb.checked) selectedModalities.push('audio');
         const payload = {
           ollama_url: ollamaUrlInput.value.trim(),
-          ollama_api_key: clearOllamaApiKey.checked ? '' : (ollamaApiKeyInput.value || null),
           embedding_backend: embeddingBackendSelect.value,
           embedding_model: embOllama ? embeddingModelSelect.value : '',
           embedding_modalities: selectedModalities,
           llm_backend: llmBackendSelect.value,
-          llm_model: llmBackendSelect.value === 'ollama' ? llmModelSelect.value : '',
+          llm_model: llmBackendSelect.value === 'server' ? llmModelSelect.value : '',
         };
         const willReindex = ollamaReindexBanner.style.display !== 'none';
         try {
@@ -4231,10 +4272,6 @@
           });
           if (!res.ok) throw new Error((await res.json()).detail || 'Save failed');
           settings = await res.json();
-          ollamaApiKeyInput.value = '';
-          clearOllamaApiKey.checked = false;
-          ollamaApiKeyInput.placeholder = settings.has_ollama_api_key
-            ? 'Saved - blank keeps current key' : 'None';
           savedEmbeddingBackend = embeddingBackendSelect.value;
           savedEmbeddingModel = payload.embedding_model;
           settings.llm_model = payload.llm_model;
@@ -4295,11 +4332,8 @@
           const res = await fetch(`${apiBase}/settings`);
           settings = await res.json();
           ollamaUrlInput.value = settings.ollama_url || '';
-          ollamaApiKeyInput.value = '';
-          ollamaApiKeyInput.placeholder = settings.has_ollama_api_key
-            ? 'Saved - blank keeps current key' : 'None';
           embeddingBackendSelect.value = settings.embedding_backend === 'ollama' ? 'ollama' : 'local';
-          llmBackendSelect.value = settings.llm_backend === 'ollama' ? 'ollama' : 'local';
+          llmBackendSelect.value = ['server', 'ollama'].includes(settings.llm_backend) ? 'server' : 'local';
           savedEmbeddingBackend = embeddingBackendSelect.value;
           savedEmbeddingModel = settings.embedding_model || '';
           const activeMods = Array.isArray(settings.embedding_modalities) ? settings.embedding_modalities : ['text'];
@@ -4405,7 +4439,11 @@
       function addChatMsg(role, text) {
         const div = document.createElement('div');
         div.className = 'chat-msg ' + role;
-        div.textContent = text;
+        if (role === 'assistant') {
+          div.innerHTML = `<div class="ask-answer-text">${renderMarkdown(text)}</div>`;
+        } else {
+          div.textContent = text;
+        }
         chatMessages.appendChild(div);
         chatMessages.scrollTop = chatMessages.scrollHeight;
       }
@@ -4471,6 +4509,7 @@
       const askTrace = document.getElementById('ask-trace');
       let askBusy = false;
       let askSources = [];
+      let askHistory = [];
 
       function waveAvatar(state) {
         return `<div class="ask-avatar ${state}" aria-hidden="true">
@@ -4631,7 +4670,7 @@
           const res = await fetch(`${apiBase}/rag/ask/stream`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ question }),
+            body: JSON.stringify({ question, history: askHistory.slice(-6) }),
           });
           if (!res.ok || !res.body) {
             const detail = await res.json().catch(() => ({}));
@@ -4654,8 +4693,13 @@
               }
             } else if (ev.type === 'sources') {
               window._lastAskSources = ev.sources || [];
-              statusEl.innerHTML = askStatusRow('reading', 'Reading passages…',
-                `${ev.sources.length} source(s) · ${ev.confident ? 'relevance ok' : 'low relevance'}`);
+              if (ev.mode === 'history_only') {
+                statusEl.innerHTML = askStatusRow('reading', 'Using the previous answer…',
+                  'no new passages matched');
+              } else {
+                statusEl.innerHTML = askStatusRow('reading', 'Reading passages…',
+                  `${ev.sources.length} source(s) · ${ev.confident ? 'relevance ok' : 'low relevance'}`);
+              }
             } else if (ev.type === 'token') {
               if (!answerEl) {
                 statusEl.remove();
@@ -4685,8 +4729,20 @@
               window._lastAskSources = ev.sources || [];
               renderAskSources(answerEl || statusEl, ev.sources);
               wireCites(answerEl || statusEl);
-              askTrace.textContent = `${ev.candidates} candidates · ${ev.sources.length} sources` +
-                (ev.confident ? '' : ' · low relevance');
+              if (ev.mode === 'history_only') {
+                (answerEl || statusEl).insertAdjacentHTML('beforeend',
+                  '<div style="font-size:11px;color:var(--text-3);margin-top:6px;">Based on the previous answer · no new sources</div>');
+              }
+              const finalAnswer = ev.answer || answerText;
+              if (finalAnswer) {
+                askHistory.push({ role: 'user', content: question },
+                                { role: 'assistant', content: finalAnswer });
+                if (askHistory.length > 6) askHistory = askHistory.slice(-6);
+              }
+              askTrace.textContent = ev.mode === 'history_only'
+                ? 'history-only · based on the previous answer'
+                : `${ev.candidates} candidates · ${ev.sources.length} sources` +
+                  (ev.confident ? '' : ' · low relevance');
             } else if (ev.type === 'error') {
               done = true;
               statusEl.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(ev.detail)}</div>`;
@@ -4719,14 +4775,74 @@
       const drawer = document.getElementById('preview-drawer');
       const drawerBody = document.getElementById('preview-body');
       const drawerTitle = document.getElementById('preview-title');
+      const appShell = document.querySelector('.app-shell');
+      const previewResizer = document.getElementById('preview-resizer');
+      const PREVIEW_MIN = 300;
       let drawerDocId = null;
       let drawerPath = null;
+      let previewResize = null;
 
       function closePreview() {
         drawer.classList.remove('open');
         drawer.setAttribute('aria-hidden', 'true');
-        document.querySelector('.app-shell').classList.remove('preview-open');
+        appShell.classList.remove('preview-open');
+        appShell.style.removeProperty('--preview-w');
+        previewResizer.removeAttribute('aria-valuenow');
+        previewResizer.removeAttribute('aria-valuemax');
       }
+
+      function previewMaxWidth() {
+        const sidebar = document.querySelector('.sidebar');
+        const sidebarRight = sidebar ? sidebar.getBoundingClientRect().right : 232;
+        const overlay = window.matchMedia('(max-width: 980px)').matches;
+        const shellRect = appShell.getBoundingClientRect();
+        const shellPad = overlay ? 0 : parseFloat(getComputedStyle(appShell).paddingRight) || 0;
+        const right = overlay ? window.innerWidth : shellRect.right - shellPad;
+        return Math.max(PREVIEW_MIN, right - sidebarRight);
+      }
+
+      function setPreviewWidth(width) {
+        const max = previewMaxWidth();
+        const w = Math.max(PREVIEW_MIN, Math.min(width, max));
+        appShell.style.setProperty('--preview-w', w + 'px');
+        previewResizer.setAttribute('aria-valuenow', String(Math.round(w)));
+        previewResizer.setAttribute('aria-valuemin', String(PREVIEW_MIN));
+        previewResizer.setAttribute('aria-valuemax', String(Math.round(max)));
+      }
+
+      previewResizer.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        previewResize = { id: e.pointerId, x: e.clientX, w: drawer.getBoundingClientRect().width };
+        try { previewResizer.setPointerCapture(e.pointerId); } catch (_) {}
+        document.body.classList.add('preview-resizing');
+        e.preventDefault();
+      });
+      previewResizer.addEventListener('pointermove', e => {
+        if (!previewResize || e.pointerId !== previewResize.id) return;
+        // A hover (no button pressed) must never resize; this also recovers
+        // from a pointerup that landed outside the handle.
+        if (e.buttons === 0) { endPreviewResize(e); return; }
+        setPreviewWidth(previewResize.w + (previewResize.x - e.clientX));
+      });
+      function endPreviewResize(e) {
+        if (!previewResize || e.pointerId !== previewResize.id) return;
+        previewResize = null;
+        document.body.classList.remove('preview-resizing');
+        try { previewResizer.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      window.addEventListener('pointerup', endPreviewResize);
+      window.addEventListener('pointercancel', endPreviewResize);
+      previewResizer.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const step = e.key === 'ArrowLeft' ? 24 : -24;
+        setPreviewWidth(drawer.getBoundingClientRect().width + step);
+      });
+      window.addEventListener('resize', () => {
+        const current = parseFloat(appShell.style.getPropertyValue('--preview-w'));
+        if (current) setPreviewWidth(current);
+      });
+
       document.getElementById('preview-close').addEventListener('click', closePreview);
       document.addEventListener('keydown', e => { if (e.key === 'Escape') closePreview(); });
       document.getElementById('preview-open-file').addEventListener('click', () => {
@@ -4766,11 +4882,11 @@
               <div class="postit-head">
                 <span class="postit-label">NOTE</span>
                 <span class="postit-source">${n.source === 'ai' ? 'AI' : 'You'}</span>
-                <button class="postit-ai" type="button" title="Genera con AI">✦</button>
+                <button class="postit-ai" type="button" title="Generate with AI">✦</button>
               </div>
               <div class="postit-text">${escHtml(n.text)}</div>
               <div class="postit-actions">
-                <button type="button" data-act="edit">Modifica</button>
+                <button type="button" data-act="edit">Edit</button>
                 <button type="button" data-act="del">Delete</button>
               </div>
             </div>`).join('');
@@ -4782,67 +4898,44 @@
               await fetch(`${apiBase}/notes/${noteId}`, { method: 'DELETE' });
               loadPreviewNotes(docId);
             });
-            card.querySelector('[data-act="edit"]').addEventListener('click', () => {
-              const textEl = card.querySelector('.postit-text');
-              const old = textEl.textContent;
-              card.querySelector('.postit-head').insertAdjacentHTML('afterend',
-                `<textarea class="note-edit">${escHtml(old)}</textarea>`);
-              textEl.style.display = 'none';
-              card.querySelector('[data-act="edit"]').textContent = 'Save';
-              card.querySelector('[data-act="edit"]').onclick = async () => {
-                const val = card.querySelector('textarea.note-edit').value.trim();
-                if (val) {
-                  await fetch(`${apiBase}/notes/${noteId}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ text: val }),
-                  });
-                  loadPreviewNotes(docId);
-                }
-              };
+            const editBtn = card.querySelector('[data-act="edit"]');
+            editBtn.onclick = () => beginNoteEdit(card, noteId, docId);
+            card.querySelector('.postit-ai').addEventListener('click', () => {
+              generateNoteInto(docId, beginNoteEdit(card, noteId, docId));
             });
-            card.querySelector('.postit-ai').addEventListener('click', () => noteGenerate(docId, card));
           });
           const addBtn = document.getElementById('note-add');
           if (addBtn) addBtn.addEventListener('click', () => noteEditor(docId));
         } catch (_) { holder.innerHTML = ''; }
       }
 
-      async function noteEditor(docId, presetText) {
-        const holder = document.getElementById('preview-notes');
-        holder.insertAdjacentHTML('afterbegin', `
-          <div class="postit" id="note-draft">
-            <div class="postit-head"><span class="postit-label">NOTE</span><span class="postit-source">New</span></div>
-            <textarea class="note-edit">${escHtml(presetText || '')}</textarea>
-            <div class="postit-actions">
-              <button type="button" data-act="save">Save</button>
-              <button type="button" data-act="cancel">Cancel</button>
-            </div>
-          </div>`);
-        const draft = document.getElementById('note-draft');
-        draft.querySelector('[data-act="cancel"]').addEventListener('click', () => draft.remove());
-        draft.querySelector('[data-act="save"]').addEventListener('click', async () => {
-          const val = draft.querySelector('textarea').value.trim();
+      function beginNoteEdit(card, noteId, docId) {
+        let ta = card.querySelector('textarea.note-edit');
+        if (ta) return ta;
+        const textEl = card.querySelector('.postit-text');
+        card.querySelector('.postit-head').insertAdjacentHTML('afterend',
+          `<textarea class="note-edit">${escHtml(textEl.textContent)}</textarea>`);
+        textEl.style.display = 'none';
+        ta = card.querySelector('textarea.note-edit');
+        const editBtn = card.querySelector('[data-act="edit"]');
+        editBtn.textContent = 'Save';
+        editBtn.onclick = async () => {
+          const val = ta.value.trim();
           if (!val) return;
-          const res = await fetch(`${apiBase}/documents/${docId}/notes`, {
-            method: 'POST',
+          await fetch(`${apiBase}/notes/${noteId}`, {
+            method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: val, source: 'manual' }),
+            body: JSON.stringify({ text: val }),
           });
-          if (res.ok) { draft.remove(); loadPreviewNotes(docId); }
-        });
-        draft.querySelector('textarea').focus();
+          loadPreviewNotes(docId);
+        };
+        return ta;
       }
 
-      async function noteGenerate(docId, card) {
-        const prompt = card ? window.prompt('What do you want to remember about this document?') : null;
-        if (prompt === null) return;
-        if (card) card.remove();
-        noteEditor(docId, '…');
-        const draft = document.getElementById('note-draft');
-        const ta = draft.querySelector('textarea');
+      async function generateNoteInto(docId, ta, prompt = 'Why does this matter?') {
         ta.value = '';
         ta.placeholder = 'Writing the note…';
+        ta.focus();
         try {
           const res = await fetch(`${apiBase}/notes/generate`, {
             method: 'POST',
@@ -4859,6 +4952,38 @@
         }
       }
 
+      async function noteEditor(docId) {
+        const holder = document.getElementById('preview-notes');
+        holder.insertAdjacentHTML('afterbegin', `
+          <div class="postit" id="note-draft">
+            <div class="postit-head">
+              <span class="postit-label">NOTE</span>
+              <span class="postit-source">New</span>
+              <button class="postit-ai" type="button" title="Generate with AI">✦</button>
+            </div>
+            <textarea class="note-edit"></textarea>
+            <div class="postit-actions">
+              <button type="button" data-act="save">Save</button>
+              <button type="button" data-act="cancel">Cancel</button>
+            </div>
+          </div>`);
+        const draft = document.getElementById('note-draft');
+        const ta = draft.querySelector('textarea');
+        draft.querySelector('[data-act="cancel"]').addEventListener('click', () => draft.remove());
+        draft.querySelector('.postit-ai').addEventListener('click', () => generateNoteInto(docId, ta));
+        draft.querySelector('[data-act="save"]').addEventListener('click', async () => {
+          const val = ta.value.trim();
+          if (!val) return;
+          const res = await fetch(`${apiBase}/documents/${docId}/notes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: val, source: 'manual' }),
+          });
+          if (res.ok) { draft.remove(); loadPreviewNotes(docId); }
+        });
+        ta.focus();
+      }
+
       async function openPreview(docId, chunkIndex, src) {
         drawerDocId = docId;
         drawerTitle.textContent = (src && (src.title || src.path)) || 'Preview';
@@ -4868,7 +4993,7 @@
         if (src && src.kind === 'note') {
           drawerPath = src.path;
           drawerBody.innerHTML = `<div class="postit">
-              <div class="postit-head"><span class="postit-label">NOTE</span><span class="postit-source">Tu</span></div>
+              <div class="postit-head"><span class="postit-label">NOTE</span><span class="postit-source">You</span></div>
               <div class="postit-text">${escHtml(src.snippet || '')}</div>
             </div>` + previewNotesHtml(docId);
           loadPreviewNotes(docId);
@@ -5167,22 +5292,34 @@
         );
       }
 
-      function openCollectionPicker(chip, docId) {
-        document.querySelectorAll('.coll-picker').forEach(p => p.remove());
-        const doc = cachedDocuments.find(d => d.id === docId) || {};
+      let tagPickerDocId = null;
+      const tagPickerModal = document.getElementById('tag-picker-modal');
+      const tagPickerList = document.getElementById('tag-picker-list');
+      const tagNewBtn = document.getElementById('tag-picker-new');
+      const tagNewEditor = document.getElementById('tag-picker-new-editor');
+      const closeTagNewEditor = () => {
+        tagNewEditor.innerHTML = '';
+        tagNewBtn.hidden = false;
+      };
+      const closeTagPicker = () => {
+        tagPickerModal.classList.remove('active');
+        closeTagNewEditor();
+        tagPickerDocId = null;
+      };
+
+      function renderTagPickerRows() {
+        if (tagPickerDocId == null) return;
+        const doc = cachedDocuments.find(d => d.id === tagPickerDocId) || {};
         const current = new Set((doc.collections || []).map(c => c.id));
-        const picker = document.createElement('div');
-        picker.className = 'coll-picker';
-        picker.innerHTML = '<div class="pk-title">Tags</div>' +
-          collectionsCache.map(c =>
-            `<label class="pk-row">
-               <input type="checkbox" data-cid="${c.id}" ${current.has(c.id) ? 'checked' : ''}>
-               ${escHtml(c.name)}
-               <span style="margin-left:auto;font-size:9px;color:var(--text-3)">${c.document_count}</span>
-             </label>`).join('') +
-          '<div class="pk-new" data-new>＋ New tag…</div>';
-        chip.appendChild(picker);
-        picker.querySelectorAll('input[data-cid]').forEach(cb => {
+        tagPickerList.innerHTML = collectionsCache.length
+          ? collectionsCache.map(c =>
+              `<label class="pk-row">
+                 <input type="checkbox" data-cid="${c.id}" ${current.has(c.id) ? 'checked' : ''}>
+                 ${escHtml(c.name)}
+                 <span style="margin-left:auto;font-size:9px;color:var(--text-3)">${c.document_count}</span>
+               </label>`).join('')
+          : '<span class="setting-sub">No tags yet</span>';
+        tagPickerList.querySelectorAll('input[data-cid]').forEach(cb => {
           cb.addEventListener('change', async () => {
             try {
               const cid = Number(cb.dataset.cid);
@@ -5190,37 +5327,86 @@
                 await fetchJson(`/collections/${cid}/documents`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ document_ids: [docId] }),
+                  body: JSON.stringify({ document_ids: [tagPickerDocId] }),
                 });
               } else {
-                await fetchJson(`/collections/${cid}/documents/${docId}`, { method: 'DELETE' });
+                await fetchJson(`/collections/${cid}/documents/${tagPickerDocId}`, { method: 'DELETE' });
               }
               await loadCollections();
               await loadDocuments();
             } catch (err) { showToast(err.message, 'error'); }
           });
         });
-        picker.querySelector('[data-new]').addEventListener('click', async () => {
-          const name = prompt('New tag name');
-          if (!name || !name.trim()) return;
+      }
+
+      function openTagPicker(docId) {
+        tagPickerDocId = docId;
+        renderTagPickerRows();
+        tagPickerModal.classList.add('active');
+      }
+
+      document.getElementById('close-tag-picker').addEventListener('click', closeTagPicker);
+      tagPickerModal.addEventListener('click', e => { if (e.target === tagPickerModal) closeTagPicker(); });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && tagPickerModal.classList.contains('active')) closeTagPicker();
+      });
+      tagNewBtn.addEventListener('click', () => {
+        if (tagNewEditor.querySelector('.tag-inline-editor')) {
+          tagNewEditor.querySelector('.tag-inline-input').focus();
+          return;
+        }
+        let chosenColor = TAG_COLORS[0];
+        tagNewBtn.hidden = true;
+        tagNewEditor.innerHTML = `
+          <div class="tag-inline-editor">
+            <div class="tag-inline-top">
+              <span class="tag-dot" style="background:${chosenColor}"></span>
+              <input class="tag-inline-input" placeholder="Tag name…" />
+            </div>
+            <div class="tag-color-palette">
+              ${TAG_COLORS.map(c => `<button type="button" class="tag-swatch ${c === chosenColor ? 'selected' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}
+            </div>
+          </div>`;
+        const wrap = tagNewEditor.querySelector('.tag-inline-editor');
+        const input = wrap.querySelector('.tag-inline-input');
+        const dot = wrap.querySelector('.tag-dot');
+        wrap.querySelectorAll('.tag-swatch').forEach(sw => {
+          sw.addEventListener('mousedown', event => {
+            event.preventDefault();
+            chosenColor = sw.dataset.color;
+            dot.style.background = chosenColor;
+            wrap.querySelectorAll('.tag-swatch').forEach(s => s.classList.toggle('selected', s === sw));
+          });
+        });
+        input.addEventListener('keydown', async event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeTagNewEditor();
+            return;
+          }
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          const name = input.value.trim();
+          if (!name) return;
           try {
-            await fetchJson('/collections', {
+            const created = await fetchJson('/collections', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: name.trim() }),
+              body: JSON.stringify({ name }),
             });
+            if (created.id != null) {
+              collectionColors[String(created.id)] = chosenColor;
+              saveCollectionColors();
+            }
             await loadCollections();
-            openCollectionPicker(chip, docId);
+            await loadDocuments();
+            closeTagNewEditor();
+            renderTagPickerRows();
           } catch (err) { showToast(err.message, 'error'); }
         });
-        const close = event => {
-          if (!picker.contains(event.target)) {
-            picker.remove();
-            document.removeEventListener('click', close);
-          }
-        };
-        setTimeout(() => document.addEventListener('click', close), 0);
-      }
+        input.focus();
+      });
 
       async function loadSyncStatus() {
         try {
@@ -5257,22 +5443,6 @@
             });
           }
         } catch (_) { /* sync is optional */ }
-      }
-
-      async function loadSavedSearches() {
-        try {
-          const data = await fetchJson('/saved-searches');
-          const chip = document.getElementById('saved-search-chip');
-          const saved = (data.searches || [])[0];
-          if (chip && saved) {
-            chip.style.display = 'inline-block';
-            chip.textContent = `🔖 ${saved.name}`;
-            chip.onclick = () => {
-              document.getElementById('query').value = saved.query;
-              searchForm.requestSubmit();
-            };
-          }
-        } catch (_) { /* optional */ }
       }
 
       function applyTheme(theme) {
@@ -5331,22 +5501,6 @@
       document.getElementById('new-collection-btn').addEventListener('click', createCollection);
       document.getElementById('sidebar-new-collection').addEventListener('click', createCollection);
 
-      document.getElementById('save-search-btn').addEventListener('click', async () => {
-        const query = document.getElementById('query').value.trim();
-        if (!query) { showToast('Type a search first', 'error'); return; }
-        const name = prompt('Saved search name', query.slice(0, 40));
-        if (!name) return;
-        try {
-          await fetchJson('/saved-searches', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, query, folders: getSelectedSearchFolders() }),
-          });
-          await loadSavedSearches();
-          showToast('Search saved');
-        } catch (err) { showToast(err.message, 'error'); }
-      });
-
       document.getElementById('watch-btn').addEventListener('click', async () => {
         const path = document.getElementById('index-path').value.trim();
         if (!path) { showToast('Choose a folder to watch', 'error'); return; }
@@ -5356,16 +5510,10 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ add: [path] }),
           });
+          // Import files already in the folder; the watcher only sees later changes.
+          const synced = await fetchJson('/sync/reconcile', { method: 'POST' });
           await loadSyncStatus();
-          showToast('Folder watched');
-        } catch (err) { showToast(err.message, 'error'); }
-      });
-
-      document.getElementById('sync-now-btn').addEventListener('click', async () => {
-        try {
-          const data = await fetchJson('/sync/reconcile', { method: 'POST' });
-          await loadSyncStatus();
-          showToast(`${data.events} modifiche in coda`);
+          showToast(synced.events ? `Folder watched · ${synced.events} modifiche in coda` : 'Folder watched');
         } catch (err) { showToast(err.message, 'error'); }
       });
 
@@ -5428,6 +5576,7 @@
       });
 
       function newChat() {
+        askHistory = [];
         document.getElementById('ask-log').innerHTML = `
           <div class="ask-empty" id="ask-empty">
             <p class="ask-empty-title">Ask a question about your documents</p>
@@ -5450,7 +5599,6 @@
 
       loadCollections();
       loadSyncStatus();
-      loadSavedSearches();
       loadDocuments();
       setInterval(loadSyncStatus, 5000);
 

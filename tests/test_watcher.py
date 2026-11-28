@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import numpy as np
 
 from docfinder.index.storage import SQLiteVectorStore
 from docfinder.models import DocumentMetadata
+from docfinder.utils.files import compute_sha256
 
 
 def _write(path: Path, text: str) -> None:
@@ -124,6 +126,89 @@ class TestReconcile:
         assert count == 2
         assert ("changed", str(existing)) in events
         assert ("deleted", str(folder / "gone.txt")) in events
+
+
+class TestAuditIndexedDocuments:
+    def _store(self, tmp_path):
+        return SQLiteVectorStore(tmp_path / "audit.db", dimension=4)
+
+    def _add(self, store, path: Path) -> None:
+        stat = path.stat()
+        store.init_document(
+            DocumentMetadata(
+                path=path,
+                title=path.stem,
+                sha256=compute_sha256(path),
+                mtime=stat.st_mtime,
+                size=stat.st_size,
+            )
+        )
+
+    def test_audit_detects_change_touch_and_missing(self, tmp_path):
+        from docfinder.index.watcher import audit_indexed_documents
+
+        same = tmp_path / "same.txt"
+        touched = tmp_path / "touched.txt"
+        changed = tmp_path / "changed.txt"
+        gone = tmp_path / "gone.txt"
+        for path in (same, touched, changed, gone):
+            _write(path, f"contenuto di {path.stem}")
+
+        store = self._store(tmp_path)
+        try:
+            for path in (same, touched, changed, gone):
+                self._add(store, path)
+
+            future = time.time() + 10
+            os.utime(touched, (future, future))
+            _write(changed, "contenuto completamente diverso")
+            os.utime(changed, (future + 10, future + 10))
+            gone.unlink()
+
+            events: list[tuple[str, str]] = []
+            count = audit_indexed_documents(
+                store, on_event=lambda ev: events.append((ev.kind, ev.path))
+            )
+
+            assert count == 2
+            assert sorted(events) == sorted([("changed", str(changed)), ("deleted", str(gone))])
+            states = store.list_document_states()
+            key = str(touched).replace("\\", "/")
+            assert states[key]["mtime"] == touched.stat().st_mtime
+        finally:
+            store.close()
+
+    def test_audit_skips_watched_folders(self, tmp_path):
+        from docfinder.index.watcher import audit_indexed_documents
+
+        watched = tmp_path / "watched"
+        other = tmp_path / "other"
+        watched_doc = watched / "a.txt"
+        other_doc = other / "b.txt"
+        _write(watched_doc, "a")
+        _write(other_doc, "b")
+
+        store = self._store(tmp_path)
+        try:
+            self._add(store, watched_doc)
+            self._add(store, other_doc)
+
+            future = time.time() + 10
+            for path in (watched_doc, other_doc):
+                _write(path, "cambiato")
+                os.utime(path, (future, future))
+
+            events: list[tuple[str, str]] = []
+            count = audit_indexed_documents(
+                store,
+                on_event=lambda ev: events.append((ev.kind, ev.path)),
+                skip_folders=[str(watched)],
+            )
+
+            assert count == 1
+            assert events == [("changed", str(other_doc))]
+        finally:
+            store.close()
 
 
 class TestRunIndexEvent:

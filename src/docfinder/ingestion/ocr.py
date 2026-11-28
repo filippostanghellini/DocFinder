@@ -7,6 +7,7 @@ placeholder text — indexing never fails because OCR is unavailable.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import logging
 from pathlib import Path
@@ -35,6 +36,11 @@ def _ensure_engine():
         _engine_failed = True
         logger.info("RapidOCR not available (%s); scans keep placeholder text", exc)
     return _engine
+
+
+def ocr_installed() -> bool:
+    """Cheap check for the OCR package, without loading the engine."""
+    return importlib.util.find_spec("rapidocr_onnxruntime") is not None
 
 
 def ocr_available() -> bool:

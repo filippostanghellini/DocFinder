@@ -165,17 +165,6 @@ class SQLiteVectorStore:
             )
             conn.execute(
                 """
-                CREATE TABLE IF NOT EXISTS saved_searches (
-                    id INTEGER PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    query TEXT NOT NULL,
-                    folders TEXT,
-                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-                )
-                """
-            )
-            conn.execute(
-                """
                 CREATE TABLE IF NOT EXISTS document_notes (
                     id INTEGER PRIMARY KEY,
                     document_id INTEGER NOT NULL,
@@ -405,7 +394,7 @@ class SQLiteVectorStore:
         )
         self._conn.executemany(sql, data)
 
-    # ── Collections, favorites, saved searches ───────────────────────────
+    # ── Collections, favorites ──────────────────────────────────────────
 
     def add_collection(self, name: str) -> int:
         """Create a collection; raises ValueError on a duplicate name."""
@@ -465,28 +454,6 @@ class SQLiteVectorStore:
             "UPDATE documents SET favorite = ? WHERE id = ?", (int(favorite), doc_id)
         )
 
-    def save_search(self, name: str, query: str, *, folders: Sequence[str] | None = None) -> int:
-        return self._conn.execute(
-            "INSERT INTO saved_searches(name, query, folders) VALUES (?, ?, ?)",
-            (name, query, json.dumps(list(folders)) if folders else None),
-        ).lastrowid
-
-    def list_searches(self) -> List[dict]:
-        rows = self._conn.execute(
-            "SELECT id, name, query, folders, created_at FROM saved_searches"
-            " ORDER BY created_at DESC, id DESC"
-        ).fetchall()
-        searches = []
-        for r in rows:
-            item = dict(r)
-            item["folders"] = json.loads(item["folders"]) if item["folders"] else []
-            searches.append(item)
-        return searches
-
-    def delete_search(self, search_id: int) -> bool:
-        cur = self._conn.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,))
-        return cur.rowcount > 0
-
     def move_document(self, old_path: str, new_path: str) -> bool:
         """Rename a document in place, preserving its id and attachments."""
         with self.transaction() as conn:
@@ -545,17 +512,28 @@ class SQLiteVectorStore:
         return cur.rowcount > 0
 
     def list_document_states(self) -> dict[str, dict]:
-        """Map normalized document path → {id, mtime, size, privacy}."""
-        rows = self._conn.execute("SELECT id, path, mtime, size, privacy FROM documents").fetchall()
+        """Map normalized document path → {id, sha256, mtime, size, privacy}."""
+        rows = self._conn.execute(
+            "SELECT id, path, sha256, mtime, size, privacy FROM documents"
+        ).fetchall()
         return {
             self._normalize_path(r["path"]): {
                 "id": int(r["id"]),
+                "sha256": r["sha256"],
                 "mtime": float(r["mtime"]),
                 "size": int(r["size"]),
                 "privacy": bool(r["privacy"]),
             }
             for r in rows
         }
+
+    def update_document_stat(self, doc_id: int, mtime: float, size: int) -> None:
+        """Refresh stored mtime/size after a hash check proved content unchanged."""
+        with self.transaction():
+            self._conn.execute(
+                "UPDATE documents SET mtime = ?, size = ? WHERE id = ?",
+                (mtime, size, doc_id),
+            )
 
     def search_notes(
         self,
