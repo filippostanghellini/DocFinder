@@ -1,82 +1,39 @@
-# Usage
+---
+group: Using DocFinder
+description: A desktop window, a local web UI and a CLI over the same index. The Spotlight overlay is the fast path when you are already working.
+docmeta: Desktop · web · CLI · Updated Nov 2026
+---
 
-DocFinder provides a **desktop GUI** and a **web interface**.
+## Three surfaces, one index
 
-## Desktop GUI
+The desktop app and the web UI read the same SQLite file. You can index from the CLI in the morning and ask from the desktop window in the afternoon; no sync step is required.
 
-Launch the native desktop application:
+<div class="code"><div class="code-head"><span>shell</span><button type="button">Copy</button></div><pre>make run            <span class="c"># desktop (pywebview)</span>
+make run-web        <span class="c"># http://127.0.0.1:8000</span>
+docfinder search <span class="p">"renewal clause"</span> --top-k 10</pre></div>
 
-```bash
-make run
-```
+## Indexing
 
-The GUI provides:
+Choose a folder in the Library view. Parsing runs in worker processes; unchanged files are skipped, and re-indexing updates documents in place. Tags, favorites and notes survive a re-index because the document id does not change.
 
-- Document browser and indexer
-- Semantic search bar with relevance results
-- AI chat panel for asking questions about your documents
-- Global shortcut hotkey support
+Watched folders stay in sync while the app is open. Moves and deletes are handled; a reconcile at startup catches up on changes made while DocFinder was closed.
 
-### Indexing Documents
+## Searching
 
-Open the application and use the built-in file browser to select documents or folders. DocFinder will automatically discover all supported files and index them.
+Search the whole index or narrow it by folder, tag, favorite or notes. Results show the page, line or timestamp and a relative score. Preview opens the exact passage in the right-hand drawer; Open hands the file to the system.
 
-### Searching
+## Keyboard
 
-Type your query in the search bar. Results are ranked by semantic relevance and displayed with page numbers and document titles.
+<table class="kv"><thead><tr><th>Shortcut</th><th>Action</th></tr></thead><tbody>
+  <tr><td class="k">⌥ D</td><td>Summon the Spotlight overlay from any app (configurable).</td></tr>
+  <tr><td class="k">⌘ K</td><td>Focus the search field in the main window.</td></tr>
+  <tr><td class="k">↵</td><td>Open the selected result at its page or line.</td></tr>
+  <tr><td class="k">⌘ ↵</td><td>Reveal the file in Finder or Explorer.</td></tr>
+  <tr><td class="k">Esc</td><td>Close the overlay or the preview drawer.</td></tr>
+</tbody></table>
 
-### Global Hotkey
+<p class="mono">On Windows and Linux, use Ctrl instead of ⌘ and Alt instead of ⌥.</p>
 
-The global shortcut (configurable in Settings) lets you bring DocFinder to the front from anywhere. The default hotkey is `<alt>+d` on all platforms.
+## Notes & tags
 
-### Models & Ollama (Settings)
-
-The **Models & Ollama** card in Settings lets you replace the built-in models with ones served by
-an Ollama server:
-
-1. Enter the **Ollama server URL** (e.g. `http://127.0.0.1:11434`) and, for remote providers, an
-   optional **API key**
-2. Click **Test connection** - a badge shows whether the server is reachable and how many models
-   are installed
-3. Pick the **embedding model** and the **chat model** from the lists of installed models
-4. Click **Save models**
-
-Changing the embedding model invalidates the existing index: a warning banner appears with a
-**Re-index now** button that clears and re-indexes the previously indexed folders automatically.
-Changing the chat model applies immediately. The server can be local or remote (VPS/Ollama
-provider).
-
-![Models & Ollama settings card](images/ollama_models.png)
-
-### Indexed Library (Documents tab)
-
-The Documents tab lists everything that has been indexed, with document and chunk counts. Use the
-**Filter** dropdown to show **All documents**, only **100% privacy** ones (those with the shield
-badge), or only documents **without** the privacy flag. Two buttons sit in the card header:
-
-- **Clean up** - removes from the index every document whose file no longer exists on disk (e.g.
-  you deleted or moved it)
-- **Refresh** - reloads the list from the index; use it after external changes or to update
-  counts.
-
-### 100% Privacy Mode
-
-The Index tab has a **100% privacy** checkbox. When checked, the indexed files are marked in the
-database with a privacy flag: indexing requires a local embedding model, and AI chat on those
-documents refuses remote LLMs (Ollama on `localhost` is allowed - data never leaves your
-machine). Privacy-marked documents show a shield badge in the Documents tab, and re-indexing
-preserves the flag.
-
-![100% privacy checkbox in the Index tab](images/100_privacy.png)
-
-## Web Interface
-
-Launch the web interface:
-
-```bash
-make run-web
-```
-
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
-
-The web UI mirrors the desktop GUI features. By default it listens on `127.0.0.1` (local only); start it with `docfinder web --host 0.0.0.0` to access it from other devices on your network.
+Notes are first-class documents: a note can surface the document it belongs to even when the query only matches the note's words. Tags are manual collections; a document can belong to several. Both are stored beside the index, not inside the original file.

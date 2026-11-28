@@ -7,25 +7,12 @@ edit_uri: edit/main/docs/
 theme:
   name: material
   custom_dir: docs/overrides
-  logo: assets/logo.png
   favicon: assets/logo.png
-  font:
-    text: Inter
-    code: JetBrains Mono
+  font: false
   palette:
-    # dark first = dark is the default; the toggle switches and persists
-    - scheme: slate
-      primary: deep purple
-      accent: indigo
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to light mode
-    - scheme: default
-      primary: deep purple
-      accent: indigo
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
+    scheme: default
+    primary: custom
+    accent: custom
   features:
     - search.suggest
     - search.highlight
@@ -55,21 +42,24 @@ extra_css:
   - assets/extra.css
 
 extra_javascript:
-  - assets/landing.js
+  - assets/site.js
 
 plugins:
   - search
 
 nav:
-  - DocFinder: index.md
-  - Installation: install.md
-  - Supported Formats: formats.md
-  - Docs:
-      - Overview & Usage: usage.md
-      - Semantic & Hybrid Search: search.md
-      - Local AI Chat (RAG): chat.md
+  - Home: index.md
+  - Getting started:
+      - Overview: overview.md
+      - Installation: install.md
+      - Supported formats: formats.md
+  - Using DocFinder:
+      - Usage: usage.md
+      - Search: search.md
+      - Ask: chat.md
       - Architecture: architecture.md
+  - Project:
       - Changelog: changelog.md
       - License: license.md
 
-copyright: Copyright &copy; 2024-2026 DocFinder Team
+copyright: Copyright &copy; 2024-2026 DocFinder
