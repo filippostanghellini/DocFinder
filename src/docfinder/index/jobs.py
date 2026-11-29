@@ -35,11 +35,10 @@ def run_index_event(
         store.move_document(event.old_path, event.path)
         force = True
     if event.kind == "deleted":
-        if path.exists():
-            # Editors that save via unlink+rewrite must not lose notes.
-            event = WatchEvent(path=event.path, kind="changed")
-        else:
+        if not path.exists():
             return "deleted" if store.delete_document_by_path(str(path)) else "missing"
+        # Editors that save via unlink+rewrite must not lose notes: the file is
+        # back, so fall through and re-index it as a normal change.
     if not path.is_file():
         return "missing"
 

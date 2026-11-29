@@ -327,7 +327,7 @@ class TestSearchFiltersAndNotes:
 
             query = np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32")
             rows = store.search(query, top_k=10, collection_ids=[cid])
-            assert rows and all(r["path"] == "/tmp/a.pdf" for r in rows)
+            assert rows and all(r["path"] == str(Path("/tmp/a.pdf")) for r in rows)
 
             rows = store.search(query, top_k=10, collection_ids=[])
             assert rows == []
@@ -343,10 +343,10 @@ class TestSearchFiltersAndNotes:
 
             query = np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32")
             rows = store.search(query, top_k=10, favorite=True)
-            assert rows and all(r["path"] == "/tmp/a.pdf" for r in rows)
+            assert rows and all(r["path"] == str(Path("/tmp/a.pdf")) for r in rows)
 
             rows = store.search(query, top_k=10, favorite=False)
-            assert rows and all(r["path"] == "/tmp/b.pdf" for r in rows)
+            assert rows and all(r["path"] == str(Path("/tmp/b.pdf")) for r in rows)
         finally:
             store.close()
 

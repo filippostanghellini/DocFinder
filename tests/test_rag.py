@@ -668,7 +668,7 @@ class TestRagAnswer:
             assert out.confident is True
             assert "[1]" in out.answer
             assert [s.index for s in out.sources] == [1, 2]
-            assert out.sources[0].path == "/tmp/a.pdf"
+            assert _normalize_path(str(out.sources[0].path)) == "/tmp/a.pdf"
             assert out.sources[0].page == 1
             assert out.sources[0].snippet
         finally:
@@ -685,7 +685,7 @@ class TestRagAnswer:
             out = engine.answer("clausole", top_k=4, max_per_doc=2)
 
             assert out.passages == 2
-            assert all(s.path == "/tmp/a.pdf" for s in out.sources)
+            assert all(_normalize_path(str(s.path)) == "/tmp/a.pdf" for s in out.sources)
         finally:
             store.close()
 
@@ -755,7 +755,7 @@ class TestRagAnswer:
 
             out = engine.answer("rinnovo")
 
-            assert [str(source.path) for source in out.sources] == ["/tmp/a.pdf"]
+            assert [_normalize_path(str(source.path)) for source in out.sources] == ["/tmp/a.pdf"]
         finally:
             store.close()
 

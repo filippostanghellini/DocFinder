@@ -55,7 +55,8 @@ def _join(result) -> str:
     for item in result:
         if isinstance(item, (list, tuple)) and len(item) >= 2:
             parts.append(str(item[1]).strip())
-    return " ".join(p for p in parts if p)
+    text = " ".join(p for p in parts if p)
+    return text if len(text) >= _MIN_OCR_CHARS else ""
 
 
 def recognize_image(path: Path) -> str:

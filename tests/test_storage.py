@@ -1288,13 +1288,13 @@ class TestPrivacyUpgradeOnUpdate:
         store = SQLiteVectorStore(tmp_path / "p.db", dimension=4)
         try:
             doc = _make_doc("/tmp/p.pdf", "sha1")
-            store.init_document(doc, privacy=False)
+            doc_id, _ = store.init_document(doc, privacy=False)
             changed = DocumentMetadata(
                 path=Path("/tmp/p.pdf"), title="p", sha256="sha2", mtime=2.0, size=11
             )
             store.init_document(changed, privacy=True)
             row = store.connection.execute(
-                "SELECT privacy FROM documents WHERE path = ?", ("/tmp/p.pdf",)
+                "SELECT privacy FROM documents WHERE id = ?", (doc_id,)
             ).fetchone()
             assert row["privacy"] == 1
         finally:

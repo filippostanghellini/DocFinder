@@ -171,7 +171,12 @@ class TestAuditIndexedDocuments:
             )
 
             assert count == 2
-            assert sorted(events) == sorted([("changed", str(changed)), ("deleted", str(gone))])
+            assert sorted(events) == sorted(
+                [
+                    ("changed", str(changed).replace("\\", "/")),
+                    ("deleted", str(gone).replace("\\", "/")),
+                ]
+            )
             states = store.list_document_states()
             key = str(touched).replace("\\", "/")
             assert states[key]["mtime"] == touched.stat().st_mtime
@@ -206,7 +211,7 @@ class TestAuditIndexedDocuments:
             )
 
             assert count == 1
-            assert events == [("changed", str(other_doc))]
+            assert events == [("changed", str(other_doc).replace("\\", "/"))]
         finally:
             store.close()
 

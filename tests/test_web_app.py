@@ -718,7 +718,7 @@ class TestRagAsk:
         assert data["confident"] is True
         assert data["candidates"] >= 1
         sources = data["sources"]
-        assert sources and sources[0]["path"] == "/tmp/contratto.pdf"
+        assert sources and sources[0]["path"] == str(Path("/tmp/contratto.pdf"))
         assert sources[0]["page"] in (1, 2)
         assert sources[0]["index"] == 1
 
@@ -1054,7 +1054,8 @@ class TestNotesRoutes:
             == "Importante: rinnovo 60gg"
         )
 
-        assert client.delete(f"/notes/{note_id}", params={"db": str(db_path)}).status_code == 200
+        delete_resp = client.delete(f"/notes/{note_id}", params={"db": str(db_path)})
+        assert delete_resp.status_code == 200
         assert client.get("/documents/1/notes", params={"db": str(db_path)}).json()["notes"] == []
 
     def test_notes_generate_returns_draft(self, tmp_path, monkeypatch):
