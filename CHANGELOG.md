@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-11-29
+
+### Fixed
+- **Linux AppImage could not open a window** - the bundle shipped without PyGObject/GTK, so `pywebview` raised `WebViewException` and the app exited before drawing the window on every distribution. The Linux build now exposes the system `python3-gi` to PyInstaller, fails if the Gtk typelibs are not collected, and CI launches the AppImage under Xvfb to prove the window opens.
+- **Startup on Arch/EndeavourOS** - the AppImage now embeds the static type-2 runtime, which mounts through `fusermount3` and no longer requires `libfuse2`. WebKitGTK 4.1 remains a system dependency and is documented in the install guide.
+
 ## [3.0.0] - 2026-11-29
 
 DocFinder 3.0 turns the indexer into a living library: folders stay in sync, one question is answered across the whole library with clickable cited sources, documents get post-it notes (manual or AI-drafted), scans become searchable through local OCR — under a redesigned shell with the new three-wave identity.
@@ -354,7 +360,8 @@ DocFinder 3.0 turns the indexer into a living library: folders stay in sync, one
 - Fixed linting issues for consistent code style
 - Updated ruff configuration to use non-deprecated settings
 
-[Unreleased]: https://github.com/filippostanghellini/DocFinder/compare/v3.0.0...HEAD
+[Unreleased]: https://github.com/filippostanghellini/DocFinder/compare/v3.0.1...HEAD
+[3.0.1]: https://github.com/filippostanghellini/DocFinder/compare/v3.0.0...v3.0.1
 [3.0.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.4.0...v3.0.0
 [2.4.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.2.0...v2.3.0
