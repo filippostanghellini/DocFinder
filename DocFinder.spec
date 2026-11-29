@@ -225,6 +225,36 @@ if sys.platform.startswith("linux"):
     ]
     for _typelib in ("WebKit2-4.1", "Soup-3.0", "JavaScriptCore-4.1"):
         datas += [(f"{_webkit_libdir}/girepository-1.0/{_typelib}.typelib", "gi_typelibs")]
+    # WebKitGTK links the Wayland protocol libraries; bundle them (the GBM/DRM
+    # driver libraries stay on the host, see the graphics filter below).
+    for _lib in ("libwayland-client.so.0", "libwayland-server.so.0", "libwayland-egl.so.1"):
+        _lib_path = f"{_webkit_libdir}/{_lib}"
+        if os.path.exists(_lib_path):
+            binaries += [(_lib_path, ".")]
+    # The gi hooks should collect these, but make the GTK stack explicit so the
+    # AppImage never relies on the host having the GTK typelibs.
+    _gtk_typelibs = (
+        "Gtk-3.0",
+        "Gdk-3.0",
+        "GdkX11-3.0",
+        "GdkPixbuf-2.0",
+        "Atk-1.0",
+        "Pango-1.0",
+        "PangoCairo-1.0",
+        "cairo-1.0",
+        "Gio-2.0",
+        "GLib-2.0",
+        "GObject-2.0",
+        "GModule-2.0",
+        "xlib-2.0",
+        "freetype2-2.0",
+        "fontconfig-2.0",
+        "harfbuzz-0.0",
+    )
+    for _typelib in _gtk_typelibs:
+        _typelib_path = f"{_webkit_libdir}/girepository-1.0/{_typelib}.typelib"
+        if os.path.exists(_typelib_path):
+            datas += [(_typelib_path, "gi_typelibs")]
 
 # Platform-specific configurations
 if sys.platform == "darwin":

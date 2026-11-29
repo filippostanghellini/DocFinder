@@ -558,7 +558,7 @@ jobs:
           chmod +x dist/DocFinder-Linux-x86_64.AppImage
           docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest bash -c '
             set -e
-            pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth fontconfig ttf-dejavu
+            pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth fontconfig ttf-dejavu mesa
             export APPIMAGE_EXTRACT_AND_RUN=1
             export HF_HUB_OFFLINE=1
             export WEBKIT_DISABLE_DMABUF_RENDERER=1
