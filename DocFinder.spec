@@ -166,18 +166,35 @@ hiddenimports += collect_submodules("starlette")
 hiddenimports += collect_submodules("torch")
 hiddenimports += collect_submodules("torchvision")
 
-# Linux: collect GTK/gi for pywebview. Not optional: without PyGObject the
-# bundle has no GUI backend and the AppImage exits before opening a window.
+# Linux: bundle PyGObject, but use the host GTK/GLib/WebKit stack. The frozen
+# app must not shadow the host GLib: WebKitGTK/GStreamer are linked against it
+# and fail with undefined symbols when an older bundled copy is found first.
 if sys.platform.startswith("linux"):
     try:
         import gi  # noqa: F401
     except ImportError as exc:
         raise SystemExit(
-            "PyGObject is required to build the Linux desktop app. Install it for the "
-            "build Python (python3-gi on Debian/Ubuntu, python-gobject on Arch) and "
-            "make it importable without shadowing pip packages "
+            "PyGObject is required to build the Linux desktop app. Install it for "
+            "the build Python with 'pip install pygobject>=3.58' "
             "(see .github/workflows/build-desktop.yml)."
         ) from exc
+
+    from importlib.metadata import PackageNotFoundError, version as _package_version
+
+    try:
+        _pygobject_version = tuple(
+            int(part) for part in _package_version("pygobject").split(".")[:2]
+        )
+    except PackageNotFoundError as exc:
+        raise SystemExit(
+            "PyGObject must be installed with pip: 'pip install pygobject>=3.58'."
+        ) from exc
+    if _pygobject_version < (3, 58):
+        raise SystemExit(
+            "PyGObject >= 3.58 is required for the host Gio/GTK version. "
+            "Install it with 'pip install pygobject>=3.58'."
+        )
+
     hiddenimports += collect_submodules("gi")
     gi_datas, gi_binaries, gi_hiddenimports = collect_all("gi")
     datas += gi_datas
@@ -242,16 +259,59 @@ a = Analysis(
     optimize=0,
 )
 
-# A Linux bundle without the Gtk typelib cannot open a window; the failure is
-# silent in a windowed binary, so fail the build instead of shipping it.
-if sys.platform.startswith("linux") and not any(
-    entry[0].startswith("gi_typelibs") and entry[0].endswith("Gtk-3.0.typelib")
-    for entry in a.datas
-):
-    raise SystemExit(
-        "Gtk typelibs were not collected. Install gir1.2-gtk-3.0 and make "
-        "PyGObject visible to the build Python."
+# Use the host GTK/GLib/GIO libraries and typelibs: they must match the host
+# WebKitGTK/GStreamer. Bundling an older copy makes WebKit fail to load with
+# undefined symbols (e.g. g_sort_array) or mismatched GI types.
+if sys.platform.startswith("linux"):
+    _host_gtk_libs = (
+        "libglib-2.0.so",
+        "libgobject-2.0.so",
+        "libgio-2.0.so",
+        "libgmodule-2.0.so",
+        "libgthread-2.0.so",
+        "libgtk-3.so",
+        "libgdk-3.so",
+        "libgdk_pixbuf-2.0.so",
+        "libatk-1.0.so",
+        "libatk-bridge-2.0.so",
+        "libatspi.so",
+        "libpango-1.0.so",
+        "libpangocairo-1.0.so",
+        "libpangoft2-1.0.so",
+        "libpangoxft-1.0.so",
+        "libcairo.so",
+        "libcairo-gobject.so",
+        "libcairo-script-interpreter.so",
+        "libharfbuzz.so",
+        "libharfbuzz-gobject.so",
+        "libharfbuzz-icu.so",
+        "libharfbuzz-subset.so",
+        "libfontconfig.so",
+        "libfreetype.so",
+        "libepoxy.so",
+        "libxkbcommon.so",
+        "libwayland-client.so",
+        "libwayland-cursor.so",
+        "libwayland-egl.so",
+        "libgirepository-1.0.so",
+        "libgirepository-2.0.so",
     )
+    a.binaries = [
+        entry
+        for entry in a.binaries
+        if not os.path.basename(entry[0]).startswith(_host_gtk_libs)
+    ]
+    a.datas = [entry for entry in a.datas if not entry[0].startswith("gi_typelibs")]
+    _host_gi_hooks = {
+        "pyi_rth_gdkpixbuf.py",
+        "pyi_rth_gi.py",
+        "pyi_rth_gio.py",
+        "pyi_rth_glib.py",
+        "pyi_rth_gtk.py",
+    }
+    a.scripts = [
+        entry for entry in a.scripts if os.path.basename(entry[1]) not in _host_gi_hooks
+    ]
 
 pyz = PYZ(a.pure)
 

@@ -351,12 +351,16 @@ jobs:
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
             libgirepository-1.0-dev \
+            libgirepository-2.0-dev \
             python3-gi \
             python3-gi-cairo \
             gir1.2-gtk-3.0 \
             gir1.2-webkit2-4.1 \
             gobject-introspection \
             libcairo2-dev \
+            python3-dev \
+            meson \
+            ninja-build \
             pkg-config \
             fuse3 \
             libfuse3-3 \
@@ -366,8 +370,9 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          # Use system-provided PyGObject (no pip build needed)
           pip install '.[dev,gui]'
+          # PyGObject 3.58 uses girepository-2.0 and supports the host Gio/GTK.
+          pip install 'pygobject==3.58.1'
           # Reinstall matched CPU-only torch + torchvision last so CUDA wheels
           # pulled from PyPI cannot shadow them or bloat the AppImage.
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --force-reinstall --no-deps
@@ -380,10 +385,6 @@ jobs:
 
       - name: Build with PyInstaller
         run: |
-          # Append apt's dist-packages: prepending it (PYTHONPATH) shadows pip
-          # packages such as typing_extensions and breaks `import torch`.
-          SITE_PACKAGES="$(python -c 'import site; print(site.getsitepackages()[0])')"
-          echo /usr/lib/python3/dist-packages > "$SITE_PACKAGES/system-gi.pth"
           pyinstaller DocFinder.spec --clean --noconfirm
 
       - name: Create AppImage
@@ -530,7 +531,7 @@ jobs:
           chmod +x dist/DocFinder-Linux-x86_64.AppImage
           docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest bash -c '
             set -e
-            pacman -Syu --noconfirm --needed webkit2gtk-4.1 xorg-server-xvfb xorg-xauth
+            pacman -Syu --noconfirm --needed webkit2gtk-4.1 gobject-introspection-runtime xorg-server-xvfb xorg-xauth
             export APPIMAGE_EXTRACT_AND_RUN=1
             export HF_HUB_OFFLINE=1
             export WEBKIT_DISABLE_DMABUF_RENDERER=1

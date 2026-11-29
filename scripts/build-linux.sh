@@ -2,10 +2,10 @@
 # Build script for Linux - creates DocFinder AppImage
 #
 # Prerequisites:
-#   - pip install '.[dev,gui]'
-#   - system PyGObject/GTK/WebKit exposed to the build Python
-#     (python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 on Debian/Ubuntu;
-#     see the PyInstaller step in .github/workflows/build-desktop.yml)
+#   - pip install '.[dev,gui]' 'pygobject>=3.58'
+#   - PyGObject build deps (Debian/Ubuntu): python3-dev libgirepository-2.0-dev
+#     libcairo2-dev meson ninja-build pkg-config
+#   - system GTK 3 / WebKitGTK 4.1 libraries and typelibs
 #   - wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 #   - chmod +x appimagetool-x86_64.AppImage
 #
