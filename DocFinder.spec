@@ -21,6 +21,7 @@ SPEC_ROOT = Path(SPECPATH)
 
 # Collect all necessary data files
 datas = []
+binaries = []
 
 # Include HTML templates
 datas += [(str(SPEC_ROOT / "src" / "docfinder" / "web" / "templates"), "docfinder/web/templates")]
@@ -165,15 +166,22 @@ hiddenimports += collect_submodules("starlette")
 hiddenimports += collect_submodules("torch")
 hiddenimports += collect_submodules("torchvision")
 
-# Linux: collect GTK/gi for pywebview
+# Linux: collect GTK/gi for pywebview. Not optional: without PyGObject the
+# bundle has no GUI backend and the AppImage exits before opening a window.
 if sys.platform.startswith("linux"):
     try:
-        hiddenimports += collect_submodules("gi")
-        gi_datas, gi_binaries, gi_hiddenimports = collect_all("gi")
-        datas += gi_datas
-        hiddenimports += gi_hiddenimports
-    except Exception:
-        pass  # gi may not be available on all systems
+        import gi  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit(
+            "PyGObject is required to build the Linux desktop app. Install python3-gi "
+            "and make it visible to this Python "
+            "(e.g. PYTHONPATH=/usr/lib/python3/dist-packages)."
+        ) from exc
+    hiddenimports += collect_submodules("gi")
+    gi_datas, gi_binaries, gi_hiddenimports = collect_all("gi")
+    datas += gi_datas
+    binaries += gi_binaries
+    hiddenimports += gi_hiddenimports
 
 # Platform-specific configurations
 if sys.platform == "darwin":
@@ -191,7 +199,7 @@ else:
 a = Analysis(
     [str(SPEC_ROOT / "src" / "docfinder" / "gui.py")],
     pathex=[str(SPEC_ROOT / "src")],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -232,6 +240,16 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# A Linux bundle without the Gtk typelib cannot open a window; the failure is
+# silent in a windowed binary, so fail the build instead of shipping it.
+if sys.platform.startswith("linux") and not any(
+    entry[0] == "gi_typelibs" for entry in a.datas
+):
+    raise SystemExit(
+        "Gtk typelibs were not collected. Install gir1.2-gtk-3.0 and make "
+        "PyGObject visible to the build Python."
+    )
 
 pyz = PYZ(a.pure)
 

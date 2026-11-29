@@ -3,7 +3,7 @@
 #
 # Prerequisites:
 #   - pip install '.[dev,gui]'
-#   - wget https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+#   - wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 #   - chmod +x appimagetool-x86_64.AppImage
 #
 # Usage:
@@ -67,7 +67,7 @@ cat > "$APPDIR/AppRun" << 'EOF'
 SELF=$(readlink -f "$0")
 HERE=${SELF%/*}
 export PATH="${HERE}/usr/bin:${PATH}"
-export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
 exec "${HERE}/usr/bin/DocFinder" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
@@ -138,7 +138,7 @@ fi
 
 if [ -x "$APPIMAGETOOL" ]; then
     echo "Creating AppImage..."
-    ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "$DIST_DIR/DocFinder-x86_64.AppImage"
+    ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" "$APPDIR" "$DIST_DIR/DocFinder-x86_64.AppImage"
     
     echo ""
     echo "=== Build Complete ==="
@@ -150,7 +150,7 @@ if [ -x "$APPIMAGETOOL" ]; then
 else
     echo ""
     echo "Warning: appimagetool not found."
-    echo "Download from: https://github.com/AppImage/AppImageKit/releases"
+    echo "Download from: https://github.com/AppImage/appimagetool/releases"
     echo ""
     echo "The AppDir structure is ready at: $APPDIR"
     echo "You can run the app directly with: $APPDIR/AppRun"
