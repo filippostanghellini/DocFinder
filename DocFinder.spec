@@ -245,7 +245,8 @@ a = Analysis(
 # A Linux bundle without the Gtk typelib cannot open a window; the failure is
 # silent in a windowed binary, so fail the build instead of shipping it.
 if sys.platform.startswith("linux") and not any(
-    entry[0] == "gi_typelibs" for entry in a.datas
+    entry[0].startswith("gi_typelibs") and entry[0].endswith("Gtk-3.0.typelib")
+    for entry in a.datas
 ):
     raise SystemExit(
         "Gtk typelibs were not collected. Install gir1.2-gtk-3.0 and make "
