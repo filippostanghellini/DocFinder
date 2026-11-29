@@ -5,7 +5,8 @@
 #   - pip install '.[dev,gui]' 'pygobject>=3.58'
 #   - PyGObject build deps (Debian/Ubuntu): python3-dev libgirepository-2.0-dev
 #     libcairo2-dev meson ninja-build pkg-config
-#   - system GTK 3 / WebKitGTK 4.1 libraries and typelibs
+#   - GTK 3 / WebKitGTK 4.1 dev + typelibs (Debian/Ubuntu: libgtk-3-dev,
+#     libwebkit2gtk-4.1-dev, gir1.2-webkit2-4.1, gobject-introspection)
 #   - wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 #   - chmod +x appimagetool-x86_64.AppImage
 #
@@ -52,6 +53,14 @@ if [ ! -d "$DIST_DIR/DocFinder" ]; then
     exit 1
 fi
 
+# WebKitGTK spawns its helper processes from a path baked into the library;
+# point it at the fixed /tmp symlink created by AppRun.
+WEBKIT_HELPER_DIR="$(pkg-config --variable=libdir webkit2gtk-4.1)/webkit2gtk-4.1"
+python3 "$SCRIPT_DIR/relocate-webkit.py" \
+    "$DIST_DIR/DocFinder/_internal/libwebkit2gtk-4.1.so.0" \
+    "$WEBKIT_HELPER_DIR" \
+    /tmp/.docfinder-wk
+
 echo "DocFinder built successfully"
 
 # Create AppImage structure
@@ -70,7 +79,21 @@ cat > "$APPDIR/AppRun" << 'EOF'
 SELF=$(readlink -f "$0")
 HERE=${SELF%/*}
 export PATH="${HERE}/usr/bin:${PATH}"
-export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+export LD_LIBRARY_PATH="${HERE}/usr/bin/_internal:${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+WK_LINK=/tmp/.docfinder-wk
+WK_TARGET="${HERE}/usr/bin/_internal/webkit2gtk-4.1"
+if [ -e "$WK_LINK" ] && [ ! -L "$WK_LINK" ]; then
+  echo "DocFinder: $WK_LINK exists and is not a symlink" >&2
+  exit 1
+fi
+if [ -L "$WK_LINK" ] && [ "$(stat -c %u "$WK_LINK" 2>/dev/null || echo unknown)" != "$(id -u)" ]; then
+  echo "DocFinder: $WK_LINK is not owned by the current user" >&2
+  exit 1
+fi
+ln -sfn "$WK_TARGET" "$WK_LINK"
+export WEBKIT_INJECTED_BUNDLE_PATH="${WK_TARGET}/injected-bundle"
+export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+export WEBKIT_DISABLE_DMABUF_RENDERER=1
 exec "${HERE}/usr/bin/DocFinder" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"

@@ -16,7 +16,7 @@ Pick the build for your machine. The link starts the file directly; no account a
 
 <div class="note"><span class="nt">Note</span><p>Builds are attached to the latest published release. If a release is still in progress, the previous build is served until the new assets finish uploading. The full list with notes is on <a class="inline" href="https://github.com/filippostanghellini/DocFinder/releases">GitHub Releases</a>.</p></div>
 
-<div class="note"><span class="nt">Linux runtime</span><p>The AppImage renders through the system GTK 3 / WebKitGTK 4.1. On Arch-based systems (EndeavourOS, Manjaro): <code>sudo pacman -S fuse3 gobject-introspection-runtime webkit2gtk-4.1</code>. On Debian/Ubuntu: <code>sudo apt install libwebkit2gtk-4.1-0 gir1.2-webkit2-4.1 libgirepository-2.0-0</code>. If FUSE is unavailable, start the AppImage with <code>--appimage-extract-and-run</code>.</p></div>
+<div class="note"><span class="nt">Linux runtime</span><p>The AppImage bundles GTK 3 and WebKitGTK, so the host only needs FUSE and an X11 or Wayland session. On Arch-based systems (EndeavourOS, Manjaro): <code>sudo pacman -S fuse3</code>. On Debian/Ubuntu: <code>sudo apt install fuse3</code>. If FUSE is unavailable, start the AppImage with <code>--appimage-extract-and-run</code>.</p></div>
 
 ## Run from source {: #source }
 

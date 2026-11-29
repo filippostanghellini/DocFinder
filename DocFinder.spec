@@ -11,6 +11,7 @@ The output will be in the dist/ directory.
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -166,9 +167,9 @@ hiddenimports += collect_submodules("starlette")
 hiddenimports += collect_submodules("torch")
 hiddenimports += collect_submodules("torchvision")
 
-# Linux: bundle PyGObject, but use the host GTK/GLib/WebKit stack. The frozen
-# app must not shadow the host GLib: WebKitGTK/GStreamer are linked against it
-# and fail with undefined symbols when an older bundled copy is found first.
+# Linux: bundle PyGObject, GTK and WebKitGTK so the AppImage does not depend on
+# the host's GLib/GTK/Gio ABI. PyGObject 3.58 handles the Gtk 3.24/WebKitGTK 4.1
+# stack built on Ubuntu 24.04.
 if sys.platform.startswith("linux"):
     try:
         import gi  # noqa: F401
@@ -191,7 +192,7 @@ if sys.platform.startswith("linux"):
         ) from exc
     if _pygobject_version < (3, 58):
         raise SystemExit(
-            "PyGObject >= 3.58 is required for the host Gio/GTK version. "
+            "PyGObject >= 3.58 is required for the bundled GTK/WebKitGTK stack. "
             "Install it with 'pip install pygobject>=3.58'."
         )
 
@@ -200,6 +201,30 @@ if sys.platform.startswith("linux"):
     datas += gi_datas
     binaries += gi_binaries
     hiddenimports += gi_hiddenimports
+
+    # Bundle WebKitGTK and its helper processes. The compiled-in helper path is
+    # rewritten after the build by scripts/relocate-webkit.py.
+    _webkit_libdir = subprocess.check_output(
+        ["pkg-config", "--variable=libdir", "webkit2gtk-4.1"], text=True
+    ).strip()
+    _webkit_helperdir = f"{_webkit_libdir}/webkit2gtk-4.1"
+    _webkit_helpers = ["WebKitWebProcess", "WebKitNetworkProcess"]
+    if os.path.exists(f"{_webkit_helperdir}/WebKitGPUProcess"):
+        _webkit_helpers.append("WebKitGPUProcess")
+    binaries += [
+        (f"{_webkit_libdir}/libwebkit2gtk-4.1.so.0", "."),
+        (f"{_webkit_libdir}/libjavascriptcoregtk-4.1.so.0", "."),
+        *[
+            (f"{_webkit_helperdir}/{helper}", "webkit2gtk-4.1")
+            for helper in _webkit_helpers
+        ],
+        (
+            f"{_webkit_helperdir}/injected-bundle/libwebkit2gtkinjectedbundle.so",
+            "webkit2gtk-4.1/injected-bundle",
+        ),
+    ]
+    for _typelib in ("WebKit2-4.1", "Soup-3.0", "JavaScriptCore-4.1"):
+        datas += [(f"{_webkit_libdir}/girepository-1.0/{_typelib}.typelib", "gi_typelibs")]
 
 # Platform-specific configurations
 if sys.platform == "darwin":
@@ -259,58 +284,22 @@ a = Analysis(
     optimize=0,
 )
 
-# Use the host GTK/GLib/GIO libraries and typelibs: they must match the host
-# WebKitGTK/GStreamer. Bundling an older copy makes WebKit fail to load with
-# undefined symbols (e.g. g_sort_array) or mismatched GI types.
+# Graphics drivers must come from the host (mesa/NVIDIA/ROCm): never bundle
+# libGL/libEGL/drm/vulkan. The GTK/WebKit stack itself is bundled instead.
 if sys.platform.startswith("linux"):
-    _host_gtk_libs = (
-        "libglib-2.0.so",
-        "libgobject-2.0.so",
-        "libgio-2.0.so",
-        "libgmodule-2.0.so",
-        "libgthread-2.0.so",
-        "libgtk-3.so",
-        "libgdk-3.so",
-        "libgdk_pixbuf-2.0.so",
-        "libatk-1.0.so",
-        "libatk-bridge-2.0.so",
-        "libatspi.so",
-        "libpango-1.0.so",
-        "libpangocairo-1.0.so",
-        "libpangoft2-1.0.so",
-        "libpangoxft-1.0.so",
-        "libcairo.so",
-        "libcairo-gobject.so",
-        "libcairo-script-interpreter.so",
-        "libharfbuzz.so",
-        "libharfbuzz-gobject.so",
-        "libharfbuzz-icu.so",
-        "libharfbuzz-subset.so",
-        "libfontconfig.so",
-        "libfreetype.so",
-        "libepoxy.so",
-        "libxkbcommon.so",
-        "libwayland-client.so",
-        "libwayland-cursor.so",
-        "libwayland-egl.so",
-        "libgirepository-1.0.so",
-        "libgirepository-2.0.so",
+    _host_graphics_libs = (
+        "libGL.so",
+        "libGLX.so",
+        "libEGL.so",
+        "libGLESv2.so",
+        "libdrm.so",
+        "libgbm.so",
+        "libvulkan.so",
     )
     a.binaries = [
         entry
         for entry in a.binaries
-        if not os.path.basename(entry[0]).startswith(_host_gtk_libs)
-    ]
-    a.datas = [entry for entry in a.datas if not entry[0].startswith("gi_typelibs")]
-    _host_gi_hooks = {
-        "pyi_rth_gdkpixbuf.py",
-        "pyi_rth_gi.py",
-        "pyi_rth_gio.py",
-        "pyi_rth_glib.py",
-        "pyi_rth_gtk.py",
-    }
-    a.scripts = [
-        entry for entry in a.scripts if os.path.basename(entry[1]) not in _host_gi_hooks
+        if not os.path.basename(entry[0]).startswith(_host_graphics_libs)
     ]
 
 pyz = PYZ(a.pure)

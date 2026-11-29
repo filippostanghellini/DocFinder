@@ -173,7 +173,12 @@ jobs:
 
       - name: Install NSIS
         run: |
-          choco install nsis -y
+          for ($i = 1; $i -le 3; $i++) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 10
+          }
+          exit 1
 
       - name: Convert Logo to ico
         shell: pwsh
@@ -387,6 +392,14 @@ jobs:
         run: |
           pyinstaller DocFinder.spec --clean --noconfirm
 
+      - name: Relocate WebKit helper path
+        run: |
+          WEBKIT_HELPER_DIR="$(pkg-config --variable=libdir webkit2gtk-4.1)/webkit2gtk-4.1"
+          python scripts/relocate-webkit.py \
+            dist/DocFinder/_internal/libwebkit2gtk-4.1.so.0 \
+            "$WEBKIT_HELPER_DIR" \
+            /tmp/.docfinder-wk
+
       - name: Create AppImage
         run: |
           mkdir -p dist/DocFinder.AppDir/usr/bin
@@ -408,7 +421,21 @@ jobs:
           SELF=$(readlink -f "$0")
           HERE=${SELF%/*}
           export PATH="${HERE}/usr/bin:${PATH}"
-          export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="${HERE}/usr/bin/_internal:${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+          WK_LINK=/tmp/.docfinder-wk
+          WK_TARGET="${HERE}/usr/bin/_internal/webkit2gtk-4.1"
+          if [ -e "$WK_LINK" ] && [ ! -L "$WK_LINK" ]; then
+            echo "DocFinder: $WK_LINK exists and is not a symlink" >&2
+            exit 1
+          fi
+          if [ -L "$WK_LINK" ] && [ "$(stat -c %u "$WK_LINK" 2>/dev/null || echo unknown)" != "$(id -u)" ]; then
+            echo "DocFinder: $WK_LINK is not owned by the current user" >&2
+            exit 1
+          fi
+          ln -sfn "$WK_TARGET" "$WK_LINK"
+          export WEBKIT_INJECTED_BUNDLE_PATH="${WK_TARGET}/injected-bundle"
+          export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1
           exec "${HERE}/usr/bin/DocFinder" "$@"
           APPRUN
           chmod +x dist/DocFinder.AppDir/AppRun
@@ -531,7 +558,7 @@ jobs:
           chmod +x dist/DocFinder-Linux-x86_64.AppImage
           docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest bash -c '
             set -e
-            pacman -Syu --noconfirm --needed webkit2gtk-4.1 gobject-introspection-runtime xorg-server-xvfb xorg-xauth
+            pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth fontconfig ttf-dejavu
             export APPIMAGE_EXTRACT_AND_RUN=1
             export HF_HUB_OFFLINE=1
             export WEBKIT_DISABLE_DMABUF_RENDERER=1

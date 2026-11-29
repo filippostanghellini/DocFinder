@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [3.0.1] - 2026-11-29
 
 ### Fixed
-- **Linux AppImage could not open a window** - the bundle shipped without PyGObject/GTK, so `pywebview` raised `WebViewException` and the app exited before drawing the window on every distribution. The Linux build now bundles PyGObject 3.58 (which supports the host Gio/GTK) while using the host GTK/GLib stack, and CI launches the AppImage under Xvfb to prove the app reaches GUI startup.
-- **Startup on Arch/EndeavourOS** - the AppImage now embeds the static type-2 runtime, which mounts through `fusermount3` and no longer requires `libfuse2`. The bundle uses the host GTK 3 / GLib stack and typelibs so it matches the host WebKitGTK; GTK 3 and WebKitGTK 4.1 remain system dependencies and are documented in the install guide.
+- **Linux AppImage could not open a window** - the bundle shipped without PyGObject/GTK, so `pywebview` raised `WebViewException` and the app exited before drawing the window on every distribution. The Linux build now bundles PyGObject 3.58, GTK 3 and WebKitGTK (including the helper processes), and CI launches the AppImage under Xvfb to prove the app reaches GUI startup.
+- **Startup on Arch/EndeavourOS** - the AppImage now embeds the static type-2 runtime, which mounts through `fusermount3` and no longer requires `libfuse2`. GTK 3 and WebKitGTK are bundled too, so the host only needs FUSE and an X11/Wayland session; `--appimage-extract-and-run` remains the fallback.
 
 ## [3.0.0] - 2026-11-29
 
