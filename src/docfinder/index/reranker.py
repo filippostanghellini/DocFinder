@@ -44,7 +44,8 @@ class Reranker:
     does not penalize them.
     """
 
-    DEFAULT_MODEL = "cross-encoder/ms-marco-MiniLM-L-2-v2"
+    # shortcut: <English-only reranker underperforms on Italian>, <override via model_name>
+    DEFAULT_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
 
     def __init__(self, model_name: str | None = None) -> None:
         self.model_name = model_name or self.DEFAULT_MODEL

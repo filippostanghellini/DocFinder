@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-11-29
+
+DocFinder 3.0 turns the indexer into a living library: folders stay in sync, one question is answered across the whole library with clickable cited sources, documents get post-it notes (manual or AI-drafted), scans become searchable through local OCR — under a redesigned shell with the new three-wave identity.
+
+### Added
+- **Ask** - one question across the whole index, answered by the local LLM with numbered `[n]` citations: hybrid retrieval → multilingual cross-encoder rerank → per-document diversity cap → page-aware context. `POST /rag/ask` returns the full JSON answer; `POST /rag/ask/stream` streams SSE events (`status` → `sources` → `token` → `done`) that drive the animated wave avatar. Answers below the confidence threshold say so honestly and show the nearest passages instead of hallucinating; invalid citation markers are stripped. Privacy-marked documents block remote Ollama LLMs before generation.
+- **In-app preview drawer** - `GET /preview/{document_id}/{chunk_index}` renders the exact passage: PDF page image with highlighted text (PyMuPDF), a line window for text/code, images and audio/video at the timestamp, extracted text for Office. File paths resolve only from the database row — the endpoint can never read arbitrary files. `GET /preview/media/{document_id}` serves the raw file for the player.
+- **Watched-folder sync** - folders saved in Settings stay in sync while the app is open: watchdog observer with 2s debounce feeding a single-writer job queue that shares an embedder lock; moves and deletes included; a `mtime+size` reconcile at startup catches up on offline changes. `GET /sync/status`, `POST /sync/folders`, `POST /sync/reconcile`. Re-index updates documents in place, so ids (and everything attached to them) survive.
+- **Collections, favorites, saved searches** - manual multi-assign collections, a favorites flag exposed in the document list, and saved searches with folder filters. Search and Ask filter by collection, favorite and folder.
+- **Notes (post-its)** - multiple notes per document with their own embeddings, so a note finds its document even when the words only exist in the note. Notes are returned as `kind="note"` hits in search and cited in Ask. `POST /notes/generate` drafts a note from the document context via the local LLM (presets or free prompt) — always as an editable draft, never auto-saved; privacy rules apply.
+- **Local OCR** - RapidOCR (ONNX, latin model, bundled - no download, no cloud) runs in the parse workers: scanned PDF pages and standalone images get OCR text as chunk text (`metadata.ocr=true`) while keeping their vision embedding. Missing optional dependency degrades to the placeholder instead of failing. `POST /index/reprocess-scanned` re-OCR documents indexed before this release.
+- **New shell & identity** - sidebar navigation (Ask / Search / Library / Settings), collections list and sync card in the sidebar, Ask as the default view, and the three-wave mark ("Active line": outer lines follow the theme, the middle line is periwinkle; the app icon uses white outer lines and a `#818CF8` middle line on the dark tile). The avatar animates searching/reading/writing and freezes under `prefers-reduced-motion`; status text is the accessible truth.
+- **Streaming for both LLM backends** - `LocalLLM.chat_stream` (llama.cpp) and `OllamaLLM.chat_stream` (streamed `/api/chat`) emit tokens through a callback while returning the full text.
+
+### Changed
+- **Reranker default is multilingual** - `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` replaces the English-only ms-marco default; Italian and other languages rerank properly. Query-time only: no re-index needed; the English model remains selectable via `Reranker(model_name=...)`.
+- **Re-index preserves document ids** - `init_document` updates rows in place instead of delete+reinsert: notes, collection memberships and favorites survive content changes. The privacy flag is also preserved on update (previously it was silently lost when a changed file was re-indexed without the checkbox).
+- **Schema v3 (additive)** - new `collections`, `document_collections`, `saved_searches`, `document_notes` tables and `documents.favorite` column; legacy 2.4.0 databases migrate in place without losing documents or chunks.
+- **Documentation site rebuilt** - light-only paper, ink and periwinkle system with a custom header and footer, docs sidebar and TOC, direct OS-aware downloads, and architecture diagrams. Removes the old glass/bento landing page and external fonts.
+
+### Fixed
+- **Cross-thread store access** - the vector store connection is now created with `check_same_thread=False` (routes run blocking work in worker threads via `asyncio.to_thread`).
+
 ## [2.4.0] - 2026-11-08
 
 ### Added
@@ -331,7 +354,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed linting issues for consistent code style
 - Updated ruff configuration to use non-deprecated settings
 
-[Unreleased]: https://github.com/filippostanghellini/DocFinder/compare/v2.3.0...HEAD
+[Unreleased]: https://github.com/filippostanghellini/DocFinder/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.4.0...v3.0.0
+[2.4.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.3.0...v2.4.0
 [2.3.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/filippostanghellini/DocFinder/compare/v2.1.3...v2.2.0
 [2.1.3]: https://github.com/filippostanghellini/DocFinder/compare/v2.1.2...v2.1.3

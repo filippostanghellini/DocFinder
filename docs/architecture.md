@@ -1,125 +1,60 @@
-# Architecture
+---
+group: Using DocFinder
+description: One Python process, one SQLite file, no service to run. Parsing fans out to workers; embedding, storage and retrieval stay in one local store.
+docmeta: Pipeline · Updated Nov 2026
+---
 
-## Overview
+## Two paths, one store
 
-DocFinder is organized as a modular Python project with clear separation of concerns.
+Indexing writes; asking reads. They meet in the same SQLite file and the same 768-dimensional space, which is why a folder indexed from the CLI is immediately visible in the desktop window.
 
-```
-src/docfinder/
-├── cli.py               # Typer CLI entry point
-├── config.py             # AppConfig
-├── gui.py                # Desktop GUI launcher (pywebview)
-├── models.py             # Data models (ChunkRecord, etc.)
-├── settings.py           # Hotkey & settings
-├── embedding/
-│   ├── encoder.py        # EmbeddingModel (SentenceTransformer)
-├── index/
-│   ├── indexer.py        # Indexer orchestration
-│   ├── reranker.py       # Cross-encoder reranking
-│   ├── search.py         # Searcher
-│   └── storage.py        # SQLiteVectorStore
-├── ingestion/
-│   └── pdf_loader.py     # Text extraction & chunking
-├── rag/
-│   ├── engine.py         # RAG engine
-│   └── llm.py            # LocalLLM wrapper
-├── utils/
-│   ├── files.py          # File discovery
-│   ├── memory.py         # Memory detection
-│   ├── notify.py         # OS notifications
-│   └── text.py           # Text normalization & chunking
-└── web/
-    ├── app.py            # FastAPI application
-    ├── frontend.py       # Static file serving
-    └── templates/        # HTML templates
-```
+<div class="arch-wrap">
+<svg class="arch" viewBox="0 0 600 348" role="img" aria-labelledby="archflow-title archflow-desc">
+  <title id="archflow-title">Indexing and query paths in DocFinder</title>
+  <desc id="archflow-desc">Files are parsed, chunked and embedded into a shared SQLite store. A question is embedded, retrieves from the store, is reranked, and becomes a cited answer.</desc>
+  <defs>
+    <marker id="ahi" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L6 3L0 6z" fill="var(--df-ink3)"/></marker>
+    <marker id="ahq" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L6 3L0 6z" fill="var(--df-peri)"/></marker>
+  </defs>
+  <text class="lane" x="12" y="14">01 / INDEX</text>
+  <rect class="node" x="12" y="26" width="120" height="48"/>
+  <text class="t" x="24" y="48">Files</text><text class="s" x="24" y="63">folders watched</text>
+  <rect class="node" x="164" y="26" width="120" height="48"/>
+  <text class="t" x="176" y="48">Parse</text><text class="s" x="176" y="63">format-aware</text>
+  <rect class="node" x="316" y="26" width="120" height="48"/>
+  <text class="t" x="328" y="48">Chunk</text><text class="s" x="328" y="63">page · line · 30s</text>
+  <rect class="opt" x="464" y="22" width="128" height="56"/>
+  <rect class="node" x="468" y="26" width="120" height="48"/>
+  <text class="t" x="480" y="48">Embed</text><text class="s" x="480" y="63">768-d · + towers</text>
+  <path class="link" d="M134 50H160" marker-end="url(#ahi)"/>
+  <path class="link" d="M286 50H312" marker-end="url(#ahi)"/>
+  <path class="link" d="M438 50H464" marker-end="url(#ahi)"/>
+  <path class="link" d="M528 74V108H430V138" marker-end="url(#ahi)"/>
+  <rect class="store" x="170" y="142" width="260" height="56"/>
+  <text class="st" x="184" y="166">SQLite store</text>
+  <text class="ss" x="184" y="182">one file · WAL · chunks + vectors</text>
+  <path class="link q" d="M300 198V222H224V248" marker-end="url(#ahq)"/>
+  <text class="lane q" x="12" y="236">02 / QUERY</text>
+  <rect class="node" x="12" y="252" width="120" height="48"/>
+  <text class="t" x="24" y="274">Question</text><text class="s" x="24" y="289">embedded locally</text>
+  <rect class="node" x="164" y="252" width="120" height="48"/>
+  <text class="t" x="176" y="274">Retrieve</text><text class="s" x="176" y="289">vector + lexical</text>
+  <rect class="node" x="316" y="252" width="120" height="48"/>
+  <text class="t" x="328" y="274">Rerank</text><text class="s" x="328" y="289">cross-encoder</text>
+  <rect class="node" x="468" y="252" width="120" height="48"/>
+  <text class="t" x="480" y="274">Answer</text><text class="s" x="480" y="289">with citations</text>
+  <path class="link q" d="M134 276H160" marker-end="url(#ahq)"/>
+  <path class="link q" d="M286 276H312" marker-end="url(#ahq)"/>
+  <path class="link q" d="M438 276H464" marker-end="url(#ahq)"/>
+</svg>
+</div>
 
-## Core Pipeline
+<p class="figcap"><b>Ink</b> is the indexing path; <b style="color:var(--df-peri)">periwinkle</b> is the query path. The filled bar is the only state both paths share.</p>
 
-```
-File Discovery → Text Extraction → Chunking → Embedding → Storage → Search
-```
+## Storage & invalidation
 
-### 1. File Discovery (`utils/files.py`)
+The index is a single SQLite database, by default under `~/Documents/DocFinder/docfinder.db`. Vectors are numpy arrays in a blob column; similarity is computed in numpy, not in SQL. There is no external vector database.
 
-Scans directories recursively, filtering by `SUPPORTED_EXTENSIONS`. Supports all common document formats.
+A model change wipes chunks and documents on the next index because vectors from different models are not comparable. Re-indexing a changed file updates it in place, so ids, tags, favorites and notes survive.
 
-### 2. Text Extraction (`ingestion/pdf_loader.py`)
-
-Dispatches to the correct parser based on file extension. Each parser implements both a flat `iter_text_parts(path)` and a paged `iter_text_parts_*_paged(path)` variant.
-
-### 3. Chunking (`utils/text.py`)
-
-The `chunk_text_stream_paged` function takes a stream of `(page_num, text)` tuples and produces overlapping chunks with configurable size and overlap.
-
-### 4. Embedding (`embedding/encoder.py`)
-
-`EmbeddingModel` wraps SentenceTransformer with automatic backend detection (PyTorch MPS on Apple Silicon, CUDA/ROCm/CPU elsewhere). For the default `google/embeddinggemma-2` checkpoint the backend is forced to PyTorch with safe `bfloat16`/`float32` precision; ONNX/OpenVINO paths apply only to legacy non-Gemma checkpoints
-
-### 5. Storage (`index/storage.py`)
-
-`SQLiteVectorStore` persists chunks and embeddings using:
-- WAL mode for concurrent access
-- Cosine similarity via NumPy
-- Batch inserts with `executemany()`
-- A `meta` table recording the embedding model: indexes built with a different model are cleared automatically before re-indexing, and searching a stale index returns an explicit "re-index" error instead of failing cryptically
-
-### 6. Search (`index/search.py`)
-
-`Searcher` embeds the query, computes cosine similarity against all stored embeddings, and returns the top-K results.
-
-## Desktop GUI Flow
-
-```
-pywebview window
-    │
-    ▼
-Python backend (threaded)
-    │
-    ▼
-FastAPI app (embedded uvicorn)
-    │
-    ▼
-Core pipeline
-```
-
-The GUI launches a thread running uvicorn hosting the FastAPI app, then wraps it in a pywebview native window.
-
-## Web Layer
-
-The FastAPI app (`web/app.py`) provides:
-
-**Indexing**
-- `POST /index` - start indexing (returns `job_id`, async background processing)
-- `GET /index/status/{job_id}` - poll indexing progress
-- `POST /index/scan` - preview files before indexing
-
-**Search**
-- `POST /search` - semantic search (returns 409 with guidance if the index was built with a different embedding model)
-- `GET /search/folders` - indexed directories for search-time filtering
-
-**Documents**
-- `GET /documents` - list indexed documents
-- `DELETE /documents/{doc_id}` · `POST /documents/delete` · `DELETE /documents/cleanup` - remove documents
-- `POST /open` - open a document with the system handler
-
-**AI chat (RAG)**
-- `POST /rag/chat` - answer a question from a chunk's context window
-- `GET /rag/models` - available GGUF tiers
-- `POST /rag/download` + `GET /rag/download/status` - model download
-
-**Settings & system**
-- `GET` / `POST /settings` · `GET /system/info`
-
-(A few additional routes serve the desktop GUI internals.)
-
-Model loading is thread-safe with double-checked locking:
-
-```python
-def _get_embedder():
-    if _embedder is None:
-        with _lock:
-            if _embedder is None:
-                _embedder = EmbeddingModel()
-    return _embedder
-```
+<div class="note"><span class="nt">Why SQLite</span><p>One file, portable, no server, and fast enough for local libraries. The trade-off is that similarity is a linear scan; the project favors simplicity and predictable memory over an approximate index.</p></div>

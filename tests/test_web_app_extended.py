@@ -46,15 +46,11 @@ class TestSettingsEndpoints:
         mock_load_settings.return_value = {
             "hotkey": "<cmd>+space",
             "hotkey_enabled": True,
-            "ollama_api_key": "secret-token",
         }
         response = client.get("/settings")
         assert response.status_code == 200
         assert response.json()["hotkey"] == "<cmd>+space"
         assert response.json()["hotkey_enabled"] is True
-        assert response.json()["has_ollama_api_key"] is True
-        assert "ollama_api_key" not in response.json()
-        assert "secret-token" not in response.text
 
     @patch("docfinder.web.app.load_settings")
     @patch("docfinder.web.app._save_settings")
@@ -63,15 +59,11 @@ class TestSettingsEndpoints:
         mock_load.return_value = {
             "hotkey": "<alt>+d",
             "hotkey_enabled": True,
-            "ollama_api_key": "secret-token",
         }
         response = client.post("/settings", json={"hotkey": "<cmd>+f"})
         assert response.status_code == 200
         assert response.json()["hotkey"] == "<cmd>+f"
-        assert response.json()["has_ollama_api_key"] is True
-        assert "ollama_api_key" not in response.json()
-        assert "secret-token" not in response.text
-        assert mock_save.call_args.args[0]["ollama_api_key"] == "secret-token"
+        assert mock_save.call_args.args[0]["hotkey"] == "<cmd>+f"
 
     def test_cors_does_not_allow_arbitrary_origins(self) -> None:
         response = client.options(
@@ -194,13 +186,13 @@ class TestSpotlightHide:
             web_app._spotlight_hide_callback = original
 
 
-class TestOllamaModelsEndpoint:
-    """Tests for POST /api/ollama/models endpoint."""
+class TestServerModelsEndpoint:
+    """Tests for POST /api/server/models endpoint."""
 
-    @patch("docfinder.web.app.list_ollama_models")
+    @patch("docfinder.web.app.list_server_models")
     def test_connected(self, mock_list: MagicMock) -> None:
         mock_list.return_value = [{"name": "llama3", "size_bytes": 123}]
-        response = client.post("/api/ollama/models", json={"url": "http://x", "api_key": ""})
+        response = client.post("/api/server/models", json={"url": "http://x"})
         assert response.status_code == 200
         assert response.json() == {
             "connected": True,
@@ -208,40 +200,31 @@ class TestOllamaModelsEndpoint:
             "error": None,
         }
 
-    @patch("docfinder.web.app.list_ollama_models")
+    @patch("docfinder.web.app.list_server_models")
     def test_unreachable_never_raises(self, mock_list: MagicMock) -> None:
         mock_list.side_effect = OllamaError("internal detail: socket stack trace")
-        response = client.post("/api/ollama/models", json={"url": "http://x", "api_key": ""})
+        response = client.post("/api/server/models", json={"url": "http://x"})
         assert response.status_code == 200
         data = response.json()
         assert data["connected"] is False
-        assert data["error"] == "Could not connect to Ollama server"
+        assert data["error"] == "Could not connect to local server"
         assert "socket stack trace" not in response.text
 
     def test_no_url_configured(self) -> None:
-        response = client.post("/api/ollama/models", json={})
+        response = client.post("/api/server/models", json={})
         assert response.status_code == 200
         assert response.json()["connected"] is False
 
-    @patch("docfinder.web.app.list_ollama_models")
+    @patch("docfinder.web.app.list_server_models")
     @patch("docfinder.web.app.load_settings")
-    def test_saved_key_only_used_for_saved_server(
+    def test_saved_url_used_when_payload_omits_it(
         self, mock_settings: MagicMock, mock_list: MagicMock
     ) -> None:
-        mock_settings.return_value = {
-            "ollama_url": "https://ollama.example",
-            "ollama_api_key": "saved-secret",
-        }
+        mock_settings.return_value = {"ollama_url": "http://127.0.0.1:1234"}
         mock_list.return_value = []
 
-        client.post("/api/ollama/models", json={"url": "https://attacker.example"})
-        mock_list.assert_called_once_with("https://attacker.example", api_key="", timeout=5)
-
-        mock_list.reset_mock()
-        client.post("/api/ollama/models", json={"url": "https://ollama.example"})
-        mock_list.assert_called_once_with(
-            "https://ollama.example", api_key="saved-secret", timeout=5
-        )
+        client.post("/api/server/models", json={})
+        mock_list.assert_called_once_with("http://127.0.0.1:1234", timeout=5)
 
 
 class TestDeleteAllDocumentsEndpoint:
@@ -654,7 +637,7 @@ class TestPrivacyMode:
         assert response.status_code == 200
 
     def test_chat_privacy_doc_with_remote_ollama_forbidden(self, tmp_path) -> None:
-        from docfinder.ollama import OllamaLLM
+        from docfinder.ollama import OpenAICompatLLM
 
         db_path = tmp_path / "test.db"
         store = SQLiteVectorStore(db_path, dimension=384)
@@ -678,7 +661,7 @@ class TestPrivacyMode:
             import docfinder.web.app as web_app
 
             original = web_app._rag_llm
-            web_app._rag_llm = OllamaLLM("http://vps.example.com:11434", "m")
+            web_app._rag_llm = OpenAICompatLLM("http://vps.example.com:11434", "m")
             try:
                 response = client.post(
                     "/rag/chat",
@@ -695,7 +678,7 @@ class TestPrivacyMode:
                 web_app._rag_llm = original
 
     def test_chat_privacy_doc_with_localhost_ollama_allowed(self, tmp_path) -> None:
-        from docfinder.ollama import OllamaLLM
+        from docfinder.ollama import OpenAICompatLLM
 
         db_path = tmp_path / "test.db"
         store = SQLiteVectorStore(db_path, dimension=384)
@@ -714,7 +697,7 @@ class TestPrivacyMode:
         )
         store.close()
 
-        fake_llm = OllamaLLM("http://127.0.0.1:11434", "m")
+        fake_llm = OpenAICompatLLM("http://127.0.0.1:11434", "m")
         with patch("docfinder.web.app._get_embedder") as mock_get:
             mock_get.return_value = MagicMock(dimension=384)
             import docfinder.web.app as web_app
@@ -722,7 +705,7 @@ class TestPrivacyMode:
             original = web_app._rag_llm
             web_app._rag_llm = fake_llm
             try:
-                with patch.object(OllamaLLM, "chat", return_value="answer"):
+                with patch.object(OpenAICompatLLM, "chat", return_value="answer"):
                     response = client.post(
                         "/rag/chat",
                         json={

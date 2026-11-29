@@ -101,10 +101,12 @@ class SQLiteVectorStore:
     def __init__(self, db_path: Path, *, dimension: int) -> None:
         self.db_path = Path(db_path)
         self.dimension = dimension
-        self._conn = sqlite3.connect(self.db_path)
+        # shortcut: <routes run blocking work in worker threads>, <serialize writes first>
+        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._conn.execute("PRAGMA foreign_keys=ON;")
         self._ensure_schema()
 
     @property
@@ -135,11 +137,51 @@ class SQLiteVectorStore:
                     mtime REAL NOT NULL,
                     size INTEGER NOT NULL,
                     privacy INTEGER NOT NULL DEFAULT 0,
+                    favorite INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS collections (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS document_collections (
+                    document_id INTEGER NOT NULL,
+                    collection_id INTEGER NOT NULL,
+                    PRIMARY KEY (document_id, collection_id),
+                    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE,
+                    FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS document_notes (
+                    id INTEGER PRIMARY KEY,
+                    document_id INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    prompt TEXT,
+                    embedding BLOB,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
+                )
+                """
+            )
+            # Legacy 2.4.0 databases predate the favorite column: add it in place.
+            doc_cols = {row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
+            if "favorite" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
             conn.execute(
                 """
                 CREATE TRIGGER IF NOT EXISTS documents_updated
@@ -244,13 +286,14 @@ class SQLiteVectorStore:
         # trustworthy for the current model.
         logger.warning(
             "Index was built with '%s' but the current model is '%s' - "
-            "clearing the index so everything is re-embedded",
+            "clearing the derived vectors so everything is re-embedded",
             stored or "an unknown model",
             model_name,
         )
         with self.transaction() as conn:
+            # Keep documents, notes, collections and favorites: only vectors
+            # are derived data. Documents are re-chunked on the next index run.
             conn.execute("DELETE FROM chunks")
-            conn.execute("DELETE FROM documents")
             conn.execute(
                 """
                 INSERT INTO meta(key, value) VALUES ('embedding_model', ?)
@@ -269,13 +312,15 @@ class SQLiteVectorStore:
         return normalized
 
     def init_document(
-        self, document: DocumentMetadata, *, privacy: bool = False
+        self, document: DocumentMetadata, *, privacy: bool = False, force: bool = False
     ) -> tuple[int, str]:
         """Initialize a document for insertion.
 
         Returns:
             (doc_id, status) where status is 'inserted', 'updated', or 'skipped'.
-            If skipped, doc_id is -1.
+            If skipped, doc_id is -1. On content change the existing row is
+            updated in place (same id) so notes and collection memberships
+            survive a re-index; ``force`` bypasses the unchanged-hash skip.
         """
         # Note: This should be called within a transaction
         conn = self._conn
@@ -285,14 +330,28 @@ class SQLiteVectorStore:
             (self._normalize_path(document.path),),
         ).fetchone()
 
-        if existing and existing["sha256"] == document.sha256:
+        if existing and existing["sha256"] == document.sha256 and not force:
             if privacy and not existing["privacy"]:
                 conn.execute("UPDATE documents SET privacy = 1 WHERE id = ?", (existing["id"],))
             return -1, "skipped"
 
         if existing:
+            # shortcut: <notes/collections are keyed by document_id>, <the id never changes>
+            conn.execute(
+                "UPDATE documents SET path = ?, title = ?, sha256 = ?, mtime = ?, size = ?,"
+                " privacy = CASE WHEN ? THEN 1 ELSE privacy END WHERE id = ?",
+                (
+                    str(document.path),
+                    document.title,
+                    document.sha256,
+                    document.mtime,
+                    document.size,
+                    int(privacy),
+                    existing["id"],
+                ),
+            )
             conn.execute("DELETE FROM chunks WHERE document_id = ?", (existing["id"],))
-            conn.execute("DELETE FROM documents WHERE id = ?", (existing["id"],))
+            return existing["id"], "updated"
 
         doc_id = conn.execute(
             """
@@ -309,7 +368,7 @@ class SQLiteVectorStore:
             ),
         ).lastrowid
 
-        return doc_id, "updated" if existing else "inserted"
+        return doc_id, "inserted"
 
     def insert_chunks(
         self, doc_id: int, chunks: Sequence[ChunkRecord], embeddings: np.ndarray
@@ -335,6 +394,200 @@ class SQLiteVectorStore:
         )
         self._conn.executemany(sql, data)
 
+    # ── Collections, favorites ──────────────────────────────────────────
+
+    def add_collection(self, name: str) -> int:
+        """Create a collection; raises ValueError on a duplicate name."""
+        try:
+            return self._conn.execute("INSERT INTO collections(name) VALUES (?)", (name,)).lastrowid
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"Collection already exists: {name}") from exc
+
+    def list_collections(self) -> List[dict]:
+        """List collections with their document counts, newest last."""
+        rows = self._conn.execute(
+            """
+            SELECT c.id, c.name, c.created_at, COUNT(dc.document_id) AS document_count
+            FROM collections c
+            LEFT JOIN document_collections dc ON dc.collection_id = c.id
+            GROUP BY c.id
+            ORDER BY c.name COLLATE NOCASE
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def rename_collection(self, collection_id: int, new_name: str) -> bool:
+        cur = self._conn.execute(
+            "UPDATE collections SET name = ? WHERE id = ?", (new_name, collection_id)
+        )
+        return cur.rowcount > 0
+
+    def delete_collection(self, collection_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        return cur.rowcount > 0
+
+    def set_document_collections(self, doc_id: int, collection_ids: Sequence[int]) -> None:
+        """Replace the collection memberships of a document."""
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM document_collections WHERE document_id = ?", (doc_id,))
+            conn.executemany(
+                "INSERT OR IGNORE INTO document_collections(document_id, collection_id)"
+                " VALUES (?, ?)",
+                [(doc_id, cid) for cid in collection_ids],
+            )
+
+    def get_document_collections(self, doc_id: int) -> List[dict]:
+        rows = self._conn.execute(
+            """
+            SELECT c.id, c.name
+            FROM document_collections dc
+            JOIN collections c ON c.id = dc.collection_id
+            WHERE dc.document_id = ?
+            ORDER BY c.name COLLATE NOCASE
+            """,
+            (doc_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_favorite(self, doc_id: int, favorite: bool) -> None:
+        self._conn.execute(
+            "UPDATE documents SET favorite = ? WHERE id = ?", (int(favorite), doc_id)
+        )
+
+    def move_document(self, old_path: str, new_path: str) -> bool:
+        """Rename a document in place, preserving its id and attachments."""
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE documents SET path = ? WHERE REPLACE(path, '\\', '/') = ?",
+                (new_path, self._normalize_path(old_path)),
+            )
+        return cur.rowcount > 0
+
+    # ── Document notes (post-its) ────────────────────────────────────────
+
+    def add_note(
+        self,
+        doc_id: int,
+        text: str,
+        *,
+        source: str = "manual",
+        prompt: str | None = None,
+        embedding: bytes | None = None,
+    ) -> int:
+        return self._conn.execute(
+            "INSERT INTO document_notes(document_id, text, source, prompt, embedding)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (
+                doc_id,
+                text,
+                source,
+                prompt,
+                sqlite3.Binary(embedding) if embedding is not None else None,
+            ),
+        ).lastrowid
+
+    def list_notes(self, doc_id: int) -> List[dict]:
+        rows = self._conn.execute(
+            "SELECT id, text, source, prompt, created_at, updated_at"
+            " FROM document_notes WHERE document_id = ?"
+            " ORDER BY created_at DESC, id DESC",
+            (doc_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_note(self, note_id: int, text: str, *, embedding: bytes | None = None) -> bool:
+        cur = self._conn.execute(
+            "UPDATE document_notes SET text = ?, embedding = ?,"
+            " updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+            (
+                text,
+                sqlite3.Binary(embedding) if embedding is not None else None,
+                note_id,
+            ),
+        )
+        return cur.rowcount > 0
+
+    def delete_note(self, note_id: int) -> bool:
+        cur = self._conn.execute("DELETE FROM document_notes WHERE id = ?", (note_id,))
+        return cur.rowcount > 0
+
+    def list_document_states(self) -> dict[str, dict]:
+        """Map normalized document path → {id, sha256, mtime, size, privacy}."""
+        rows = self._conn.execute(
+            "SELECT id, path, sha256, mtime, size, privacy FROM documents"
+        ).fetchall()
+        return {
+            self._normalize_path(r["path"]): {
+                "id": int(r["id"]),
+                "sha256": r["sha256"],
+                "mtime": float(r["mtime"]),
+                "size": int(r["size"]),
+                "privacy": bool(r["privacy"]),
+            }
+            for r in rows
+        }
+
+    def update_document_stat(self, doc_id: int, mtime: float, size: int) -> None:
+        """Refresh stored mtime/size after a hash check proved content unchanged."""
+        with self.transaction():
+            self._conn.execute(
+                "UPDATE documents SET mtime = ?, size = ? WHERE id = ?",
+                (mtime, size, doc_id),
+            )
+
+    def search_notes(
+        self,
+        embedding: np.ndarray,
+        *,
+        top_k: int = 5,
+        folders: Sequence[str] | None = None,
+        collection_ids: Sequence[int] | None = None,
+        favorite: bool | None = None,
+    ) -> List[dict]:
+        """Cosine search over note embeddings, joined to their documents."""
+        query = np.asarray(embedding, dtype="float32")
+        sql = """
+            SELECT n.id AS note_id, n.document_id, n.text,
+                   d.path AS path, d.title AS title, d.privacy AS privacy,
+                   n.embedding AS embedding
+            FROM document_notes n
+            JOIN documents d ON d.id = n.document_id
+            WHERE n.embedding IS NOT NULL
+            """
+        conditions, params = self._scope_conditions(
+            folders=folders, collection_ids=collection_ids, favorite=favorite
+        )
+        if conditions is None:
+            return []
+        if conditions:
+            sql += " AND " + " AND ".join(conditions)
+
+        rows = self._conn.execute(sql, params).fetchall()
+        if not rows:
+            return []
+
+        embeddings = np.vstack([np.frombuffer(r["embedding"], dtype="float32") for r in rows])
+        stored_dim = embeddings.shape[1]
+        if stored_dim != query.size:
+            raise ValueError(
+                f"Note vectors have {stored_dim} dimensions but the current "
+                f"embedding model produces {query.size}."
+            )
+        scores = embeddings @ query
+        order = np.argsort(scores)[::-1][:top_k]
+        return [
+            {
+                "note_id": int(rows[i]["note_id"]),
+                "document_id": int(rows[i]["document_id"]),
+                "path": rows[i]["path"],
+                "title": rows[i]["title"],
+                "privacy": bool(rows[i]["privacy"]),
+                "text": rows[i]["text"],
+                "score": float(scores[i]),
+            }
+            for i in order
+        ]
+
     def upsert_document(
         self,
         document: DocumentMetadata,
@@ -359,6 +612,57 @@ class SQLiteVectorStore:
         ).fetchone()
         return bool(row and row["privacy"])
 
+    @classmethod
+    def _scope_conditions(
+        cls,
+        *,
+        folders: Sequence[str] | None,
+        collection_ids: Sequence[int] | None,
+        favorite: bool | None,
+    ) -> tuple[list[str] | None, list]:
+        """SQL predicates shared by chunk search and note search.
+
+        Returns ``(None, [])`` when a scope is explicitly empty (no rows can
+        match), so callers can return early instead of running a query.
+        """
+        conditions: list[str] = []
+        params: list = []
+
+        if folders is not None:
+            normalized = sorted(
+                {
+                    cls._normalize_folder(f.strip())
+                    for f in folders
+                    if f and f.strip() and cls._normalize_folder(f.strip())
+                }
+            )
+            if not normalized:
+                return None, []
+            clauses: list[str] = []
+            for folder in normalized:
+                clauses.append(
+                    "(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)"
+                )
+                params.extend([folder, f"{folder}/%"])
+            conditions.append("(" + " OR ".join(clauses) + ")")
+
+        if collection_ids is not None:
+            ids = [int(cid) for cid in collection_ids]
+            if not ids:
+                return None, []
+            placeholders = ",".join("?" for _ in ids)
+            conditions.append(
+                "d.id IN (SELECT document_id FROM document_collections"
+                f" WHERE collection_id IN ({placeholders}))"
+            )
+            params.extend(ids)
+
+        if favorite is not None:
+            conditions.append("d.favorite = ?")
+            params.append(int(favorite))
+
+        return conditions, params
+
     def search(
         self,
         embedding: np.ndarray,
@@ -366,6 +670,8 @@ class SQLiteVectorStore:
         top_k: int = 10,
         folders: Sequence[str] | None = None,
         query_text: str | None = None,
+        collection_ids: Sequence[int] | None = None,
+        favorite: bool | None = None,
     ) -> List[dict]:
         query = np.asarray(embedding, dtype="float32")
         sql = """
@@ -381,25 +687,13 @@ class SQLiteVectorStore:
             JOIN documents d ON d.id = c.document_id
             """
         params: list[str] = []
-
-        if folders is not None:
-            normalized = sorted(
-                {
-                    self._normalize_folder(f.strip())
-                    for f in folders
-                    if f and f.strip() and self._normalize_folder(f.strip())
-                }
-            )
-            if not normalized:
-                return []
-
-            clauses: list[str] = []
-            for folder in normalized:
-                clauses.append(
-                    "(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)"
-                )
-                params.extend([folder, f"{folder}/%"])
-            sql += " WHERE " + " OR ".join(clauses)
+        conditions, params = self._scope_conditions(
+            folders=folders, collection_ids=collection_ids, favorite=favorite
+        )
+        if conditions is None:
+            return []
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
 
         rows = self._conn.execute(sql, params).fetchall()
 
@@ -631,6 +925,7 @@ class SQLiteVectorStore:
                 d.mtime,
                 d.size,
                 d.privacy,
+                d.favorite,
                 d.created_at,
                 d.updated_at,
                 COUNT(c.id) as chunk_count
@@ -650,6 +945,7 @@ class SQLiteVectorStore:
                 "mtime": row["mtime"],
                 "size": row["size"],
                 "privacy": bool(row["privacy"]),
+                "favorite": bool(row["favorite"]),
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
                 "chunk_count": row["chunk_count"],

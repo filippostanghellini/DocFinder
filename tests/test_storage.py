@@ -275,13 +275,14 @@ class TestEnsureEmbeddingModel:
         assert temp_db.get_meta("embedding_model") == "model-a"
 
     def test_legacy_index_without_meta_is_wiped(self, temp_db):
-        """A pre-meta database with vectors has unknown provenance: wipe it."""
+        """A pre-meta database with vectors has unknown provenance: wipe vectors,
+        but keep documents so user notes/collections survive."""
         self._insert_doc(temp_db)
 
         assert temp_db.ensure_embedding_model("model-a") is True
 
         stats = temp_db.get_stats()
-        assert stats["document_count"] == 0
+        assert stats["document_count"] == 1
         assert stats["chunk_count"] == 0
         assert temp_db.get_meta("embedding_model") == "model-a"
 
@@ -308,7 +309,8 @@ class TestEnsureEmbeddingModel:
         assert temp_db.ensure_embedding_model("new-model") is True
 
         stats = temp_db.get_stats()
-        assert stats["document_count"] == 0
+        # Documents (and their user notes) are kept; only vectors are derived.
+        assert stats["document_count"] == 1
         assert stats["chunk_count"] == 0
         assert temp_db.get_meta("embedding_model") == "new-model"
 
@@ -1004,5 +1006,331 @@ class TestPrivacyFlag:
         try:
             assert store.is_document_privacy("/tmp/old.pdf") is False
             assert store.list_documents()[0]["privacy"] is False
+        finally:
+            store.close()
+
+
+_LEGACY_2_4_SCHEMA = """
+CREATE TABLE documents (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    title TEXT,
+    sha256 TEXT NOT NULL,
+    mtime REAL NOT NULL,
+    size INTEGER NOT NULL,
+    privacy INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE chunks (
+    id INTEGER PRIMARY KEY,
+    document_id INTEGER NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    metadata TEXT,
+    embedding BLOB NOT NULL,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(document_id) REFERENCES documents(id) ON DELETE CASCADE
+);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+
+class TestSchemaV3:
+    """Schema v3: org tables, favorite column, update-in-place reindex."""
+
+    def test_schema_v3_org_tables_and_favorite(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            cols = {r[1] for r in store.connection.execute("PRAGMA table_info(documents)")}
+            assert "favorite" in cols
+            for table in (
+                "collections",
+                "document_collections",
+                "document_notes",
+            ):
+                found = store.connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                ).fetchone()
+                assert found, f"missing table {table}"
+        finally:
+            store.close()
+
+    def test_migration_from_2_4_preserves_documents(self, tmp_path):
+        db_path = tmp_path / "legacy.db"
+        conn = sqlite3.connect(db_path)
+        conn.executescript(_LEGACY_2_4_SCHEMA)
+        conn.execute(
+            "INSERT INTO documents(path, title, sha256, mtime, size) VALUES (?, ?, ?, ?, ?)",
+            ("/tmp/a.pdf", "A", "s1", 1.0, 10),
+        )
+        blob = sqlite3.Binary(np.zeros(4, dtype="float32").tobytes())
+        conn.execute(
+            "INSERT INTO chunks(document_id, chunk_index, text, embedding) VALUES (?,?,?,?)",
+            (1, 0, "hello", blob),
+        )
+        conn.commit()
+        conn.close()
+
+        store = SQLiteVectorStore(db_path, dimension=4)
+        try:
+            rows = store.connection.execute("SELECT path FROM documents").fetchall()
+            assert rows and rows[0]["path"] == "/tmp/a.pdf"
+            chunks = store.connection.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()
+            assert chunks["n"] == 1
+            cols = {r[1] for r in store.connection.execute("PRAGMA table_info(documents)")}
+            assert "favorite" in cols
+        finally:
+            store.close()
+
+    def test_init_document_update_in_place_keeps_id(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/a.pdf"), title="A", sha256="s1", mtime=1.0, size=10
+            )
+            old_id, status = store.init_document(doc)
+            assert status == "inserted"
+            doc_b = DocumentMetadata(
+                path=Path("/tmp/b.pdf"), title="B", sha256="sb", mtime=1.0, size=10
+            )
+            assert store.init_document(doc_b)[0] > old_id
+
+            doc2 = DocumentMetadata(
+                path=Path("/tmp/a.pdf"), title="A", sha256="s2", mtime=2.0, size=11
+            )
+            new_id, status2 = store.init_document(doc2)
+            assert (new_id, status2) == (old_id, "updated")
+        finally:
+            store.close()
+
+    def test_init_document_force_bypasses_sha_skip(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/a.pdf"), title="A", sha256="s1", mtime=1.0, size=10
+            )
+            first_id, _ = store.init_document(doc)
+            skipped_id, status = store.init_document(doc)
+            assert (skipped_id, status) == (-1, "skipped")
+
+            forced_id, forced_status = store.init_document(doc, force=True)
+            assert (forced_id, forced_status) == (first_id, "updated")
+        finally:
+            store.close()
+
+
+def _make_doc(path: str, sha: str) -> DocumentMetadata:
+    return DocumentMetadata(path=Path(path), title=path, sha256=sha, mtime=1.0, size=10)
+
+
+class TestOrganization:
+    """Collections and favorites."""
+
+    def _two_docs(self, store):
+        id_a, _ = store.init_document(_make_doc("/tmp/a.pdf", "sa"))
+        id_b, _ = store.init_document(_make_doc("/tmp/b.pdf", "sb"))
+        return id_a, id_b
+
+    def test_collection_create_list_count(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, b = self._two_docs(store)
+            cid = store.add_collection("Contratti")
+            store.set_document_collections(a, [cid])
+            store.set_document_collections(b, [cid])
+
+            cols = store.list_collections()
+            assert len(cols) == 1
+            assert cols[0]["name"] == "Contratti"
+            assert cols[0]["document_count"] == 2
+        finally:
+            store.close()
+
+    def test_collection_duplicate_name_raises(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            store.add_collection("Contratti")
+            with pytest.raises(ValueError):
+                store.add_collection("Contratti")
+        finally:
+            store.close()
+
+    def test_collection_rename(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            cid = store.add_collection("Vecchio")
+            store.rename_collection(cid, "Nuovo")
+            assert [c["name"] for c in store.list_collections()] == ["Nuovo"]
+        finally:
+            store.close()
+
+    def test_set_document_collections_replaces(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, _ = self._two_docs(store)
+            c1 = store.add_collection("Uno")
+            c2 = store.add_collection("Due")
+            store.set_document_collections(a, [c1])
+            store.set_document_collections(a, [c2])
+            got = store.get_document_collections(a)
+            assert [c["id"] for c in got] == [c2]
+
+            store.set_document_collections(a, [c1, c2])
+            assert len(store.get_document_collections(a)) == 2
+        finally:
+            store.close()
+
+    def test_delete_collection_keeps_documents(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, _ = self._two_docs(store)
+            cid = store.add_collection("Contratti")
+            store.set_document_collections(a, [cid])
+            store.delete_collection(cid)
+
+            assert store.list_collections() == []
+            remaining = store.connection.execute("SELECT COUNT(*) AS n FROM documents").fetchone()
+            assert remaining["n"] == 2
+        finally:
+            store.close()
+
+    def test_favorite_roundtrip(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            a, _ = self._two_docs(store)
+            store.set_favorite(a, True)
+            val = store.connection.execute(
+                "SELECT favorite FROM documents WHERE id = ?", (a,)
+            ).fetchone()["favorite"]
+            assert val == 1
+            store.set_favorite(a, False)
+            val = store.connection.execute(
+                "SELECT favorite FROM documents WHERE id = ?", (a,)
+            ).fetchone()["favorite"]
+            assert val == 0
+        finally:
+            store.close()
+
+
+def _vec(values) -> bytes:
+    return sqlite3.Binary(np.asarray(values, dtype="float32").tobytes())
+
+
+class TestNotes:
+    """Document notes with embeddings and note search."""
+
+    def _doc(self, store, path="/tmp/a.pdf"):
+        return store.init_document(_make_doc(path, f"s-{path}"))[0]
+
+    def test_note_crud(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            note_id = store.add_note(doc_id, "Importante per Acme", source="manual")
+            notes = store.list_notes(doc_id)
+            assert len(notes) == 1
+            assert notes[0]["id"] == note_id
+            assert notes[0]["text"] == "Importante per Acme"
+            assert notes[0]["source"] == "manual"
+
+            store.update_note(note_id, "Importante per Acme: rinnovo 60gg")
+            assert store.list_notes(doc_id)[0]["text"] == "Importante per Acme: rinnovo 60gg"
+
+            assert store.delete_note(note_id) is True
+            assert store.list_notes(doc_id) == []
+            assert store.delete_note(note_id) is False
+        finally:
+            store.close()
+
+    def test_note_embedding_roundtrip_and_search(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            note_a = store.add_note(doc_id, "nota A", embedding=_vec([1.0, 0.0, 0.0, 0.0]))
+            store.add_note(doc_id, "nota B", embedding=_vec([0.0, 1.0, 0.0, 0.0]))
+
+            hits = store.search_notes(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32"))
+            assert hits[0]["note_id"] == note_a
+            assert hits[0]["score"] == pytest.approx(1.0, abs=1e-5)
+            assert hits[0]["document_id"] == doc_id
+            assert hits[0]["text"] == "nota A"
+        finally:
+            store.close()
+
+    def test_search_notes_skips_missing_embedding(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            store.add_note(doc_id, "senza embedding")
+            hits = store.search_notes(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32"))
+            assert hits == []
+        finally:
+            store.close()
+
+    def test_notes_deleted_with_document(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "t.db", dimension=4)
+        try:
+            doc_id = self._doc(store)
+            store.add_note(doc_id, "nota")
+            store.delete_document(doc_id)
+            remaining = store.connection.execute(
+                "SELECT COUNT(*) AS n FROM document_notes"
+            ).fetchone()["n"]
+            assert remaining == 0
+        finally:
+            store.close()
+
+
+class TestPrivacyUpgradeOnUpdate:
+    def test_reindex_with_privacy_flag_upgrades_existing_document(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "p.db", dimension=4)
+        try:
+            doc = _make_doc("/tmp/p.pdf", "sha1")
+            doc_id, _ = store.init_document(doc, privacy=False)
+            changed = DocumentMetadata(
+                path=Path("/tmp/p.pdf"), title="p", sha256="sha2", mtime=2.0, size=11
+            )
+            store.init_document(changed, privacy=True)
+            row = store.connection.execute(
+                "SELECT privacy FROM documents WHERE id = ?", (doc_id,)
+            ).fetchone()
+            assert row["privacy"] == 1
+        finally:
+            store.close()
+
+
+class TestModelChangePreservesUserData:
+    def test_embedding_model_change_keeps_notes_and_documents(self, tmp_path):
+        store = SQLiteVectorStore(tmp_path / "m.db", dimension=4)
+        try:
+            doc = _make_doc("/tmp/m.pdf", "sm")
+            doc_id, _ = store.init_document(doc)
+            store.insert_chunks(
+                doc_id,
+                [
+                    ChunkRecord(
+                        document_path=doc.path,
+                        index=0,
+                        text="testo",
+                        metadata={"title": "m"},
+                    )
+                ],
+                np.zeros((1, 4), dtype="float32"),
+            )
+            store.set_meta("embedding_model", "old-model")
+            store.add_note(doc_id, "nota da salvare")
+
+            wiped = store.ensure_embedding_model("new-model")
+            assert wiped is True
+            assert store.connection.execute("SELECT COUNT(*) AS n FROM chunks").fetchone()["n"] == 0
+            assert (
+                store.connection.execute("SELECT COUNT(*) AS n FROM documents").fetchone()["n"] == 1
+            )
+            assert (
+                store.connection.execute("SELECT COUNT(*) AS n FROM document_notes").fetchone()["n"]
+                == 1
+            )
         finally:
             store.close()

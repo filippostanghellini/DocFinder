@@ -1,4 +1,4 @@
-"""Tests for the Ollama client (urllib-based)."""
+"""Tests for the local server clients (Ollama embeddings, OpenAI-compatible chat)."""
 
 from __future__ import annotations
 
@@ -13,10 +13,11 @@ import pytest
 from docfinder.ollama import (
     OllamaEmbedder,
     OllamaError,
-    OllamaLLM,
+    OpenAICompatLLM,
     _l2_normalize,
     _request,
-    list_ollama_models,
+    list_server_models,
+    openai_base_url,
 )
 
 
@@ -45,18 +46,14 @@ class TestRequest:
         assert json.loads(req.data.decode()) == {"model": "x"}
 
     @patch("docfinder.ollama.urllib.request.urlopen")
-    def test_bearer_header_only_with_api_key(self, mock_urlopen: MagicMock) -> None:
+    def test_no_authorization_header(self, mock_urlopen: MagicMock) -> None:
         mock_urlopen.return_value = _fake_response({})
-        _request("http://x", "/api/tags", api_key="secret")
-        req = mock_urlopen.call_args[0][0]
-        assert req.get_header("Authorization") == "Bearer secret"
-
         _request("http://x", "/api/tags")
         req = mock_urlopen.call_args[0][0]
         assert req.get_header("Authorization") is None
 
     @patch("docfinder.ollama.urllib.request.urlopen")
-    def test_http_error_raises_ollama_error(self, mock_urlopen: MagicMock) -> None:
+    def test_http_error_raises_server_error(self, mock_urlopen: MagicMock) -> None:
         err = urllib.error.HTTPError(
             "http://x", 404, "Not Found", {}, io.BytesIO(json.dumps({"error": "nope"}).encode())
         )
@@ -71,7 +68,7 @@ class TestRequest:
             _request("http://x", "/api/tags")
 
     @patch("docfinder.ollama.urllib.request.urlopen")
-    def test_bad_json_raises_ollama_error(self, mock_urlopen: MagicMock) -> None:
+    def test_bad_json_raises_server_error(self, mock_urlopen: MagicMock) -> None:
         resp = MagicMock()
         resp.read.return_value = b"not json"
         resp.__enter__ = MagicMock(return_value=resp)
@@ -81,17 +78,26 @@ class TestRequest:
             _request("http://x", "/api/tags")
 
 
+class TestOpenAIBaseUrl:
+    def test_appends_v1(self) -> None:
+        assert openai_base_url("http://127.0.0.1:1234") == "http://127.0.0.1:1234/v1"
+
+    def test_keeps_v1(self) -> None:
+        assert openai_base_url("http://127.0.0.1:1234/v1/") == "http://127.0.0.1:1234/v1"
+
+
 class TestListModels:
     @patch("docfinder.ollama._request")
-    def test_returns_name_and_size(self, mock_request: MagicMock) -> None:
+    def test_returns_model_ids(self, mock_request: MagicMock) -> None:
         mock_request.return_value = {
-            "models": [{"name": "llama3", "size": 123}, {"name": "nomic-embed-text"}]
+            "data": [{"id": "llama3"}, {"id": "nomic-embed-text"}, {"object": "x"}]
         }
-        models = list_ollama_models("http://x")
+        models = list_server_models("http://x")
         assert models == [
-            {"name": "llama3", "size_bytes": 123},
+            {"name": "llama3", "size_bytes": None},
             {"name": "nomic-embed-text", "size_bytes": None},
         ]
+        assert mock_request.call_args[0][:2] == ("http://x/v1", "/models")
 
 
 class TestL2Normalize:
@@ -136,25 +142,54 @@ class TestOllamaEmbedder:
         assert out.shape == (2,)
 
 
-class TestOllamaLLM:
+class TestOpenAICompatLLM:
     @patch("docfinder.ollama._request")
     def test_chat_returns_content(self, mock_request: MagicMock) -> None:
-        mock_request.return_value = {"message": {"content": " hello "}}
-        answer = OllamaLLM("http://x", "m").chat([{"role": "user", "content": "hi"}])
+        mock_request.return_value = {"choices": [{"message": {"content": " hello "}}]}
+        answer = OpenAICompatLLM("http://x", "m").chat([{"role": "user", "content": "hi"}])
         assert answer == "hello"
 
     @patch("docfinder.ollama._request")
     def test_chat_maps_options(self, mock_request: MagicMock) -> None:
-        mock_request.return_value = {"message": {"content": ""}}
-        OllamaLLM("http://x", "m").chat([{"role": "user", "content": "hi"}], max_tokens=64)
-        payload = mock_request.call_args[0][2]
-        assert payload["options"]["num_predict"] == 64
+        mock_request.return_value = {"choices": [{"message": {"content": ""}}]}
+        OpenAICompatLLM("http://x", "m").chat(
+            [{"role": "user", "content": "hi"}], max_tokens=64, temperature=0.5
+        )
+        base, path, payload = mock_request.call_args[0]
+        assert (base, path) == ("http://x/v1", "/chat/completions")
+        assert payload["max_tokens"] == 64
+        assert payload["temperature"] == 0.5
         assert payload["stream"] is False
 
     @patch("docfinder.ollama._request")
-    def test_chat_missing_message(self, mock_request: MagicMock) -> None:
+    def test_chat_missing_choices(self, mock_request: MagicMock) -> None:
         mock_request.return_value = {}
-        assert OllamaLLM("http://x", "m").chat([{"role": "user", "content": "hi"}]) == ""
+        assert OpenAICompatLLM("http://x", "m").chat([{"role": "user", "content": "hi"}]) == ""
+
+
+class TestChatStream:
+    """Token streaming over /v1/chat/completions."""
+
+    @patch("docfinder.ollama._sse_request", create=True)
+    def test_chat_stream_parses_deltas(self, mock_stream: MagicMock) -> None:
+        chunks = [
+            {"choices": [{"delta": {"content": "ci"}}]},
+            {"choices": [{"delta": {"content": "ao"}}]},
+        ]
+        mock_stream.return_value = iter(chunks)
+
+        llm = OpenAICompatLLM("http://localhost:1234", "qwen")
+        tokens: list[str] = []
+        text = llm.chat_stream(
+            [{"role": "user", "content": "ciao"}],
+            on_token=tokens.append,
+        )
+
+        assert tokens == ["ci", "ao"]
+        assert text == "ciao"
+        base, path, payload = mock_stream.call_args[0]
+        assert (base, path) == ("http://localhost:1234/v1", "/chat/completions")
+        assert payload["stream"] is True
 
 
 class TestIsLocalUrl:

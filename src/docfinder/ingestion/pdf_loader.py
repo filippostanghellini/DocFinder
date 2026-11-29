@@ -17,6 +17,7 @@ from typing import Dict, Iterable, Iterator
 
 import fitz  # PyMuPDF
 
+from docfinder.ingestion import ocr as _ocr
 from docfinder.models import ChunkRecord
 from docfinder.utils.text import normalize_whitespace
 
@@ -1382,6 +1383,7 @@ def build_chunks(
     max_chars: int = 1200,
     overlap: int = 200,
     modalities: Iterable[str] | None = None,
+    ocr: bool = True,
 ) -> Iterable[ChunkRecord]:
     """Produce overlapping chunk records for any supported document, image, or media type."""
     from docfinder.utils.files import (
@@ -1397,6 +1399,15 @@ def build_chunks(
 
     if suffix in IMAGE_EXTENSIONS:
         if "image" not in active_mods:
+            return
+        ocr_text = _ocr.recognize_image(path) if ocr else ""
+        if len(ocr_text.strip()) >= 20:
+            yield ChunkRecord(
+                document_path=path,
+                index=0,
+                text=ocr_text.strip()[:max_chars],
+                metadata={"title": title, "page": 1, "modality": "image", "ocr": True},
+            )
             return
         yield ChunkRecord(
             document_path=path,
@@ -1474,9 +1485,29 @@ def build_chunks(
         )
         idx += 1
 
-    # For PDFs with scanned/image-only pages when the Vision module is enabled
-    if suffix == ".pdf" and "image" in active_mods:
+    # For PDFs with scanned/image-only pages: OCR them even without the Vision
+    # module (text chunks), or keep the visual chunk when Vision is enabled.
+    if suffix == ".pdf" and ("image" in active_mods or ocr):
         for scanned_page in _find_scanned_pdf_pages(path, text_page_nums):
+            ocr_text = _ocr.recognize_page(path, scanned_page) if ocr else ""
+            if len(ocr_text.strip()) >= 20:
+                modality = "pdf_page_image" if "image" in active_mods else "text"
+                yield ChunkRecord(
+                    document_path=path,
+                    index=idx,
+                    text=ocr_text.strip()[:max_chars],
+                    metadata={
+                        "title": title,
+                        "page": scanned_page,
+                        "modality": modality,
+                        "ocr": True,
+                    },
+                )
+                idx += 1
+                continue
+            if "image" not in active_mods:
+                # Without Vision there is no visual embedding to store.
+                continue
             yield ChunkRecord(
                 document_path=path,
                 index=idx,

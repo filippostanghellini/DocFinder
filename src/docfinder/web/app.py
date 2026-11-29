@@ -3,19 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import gc
+import io
 import json
 import logging
 import os
+import queue
 import sqlite3
 import subprocess
 import sys
 import threading
 import uuid
 from contextlib import asynccontextmanager, nullcontext
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, List
 
+import numpy as np
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from docfinder import __version__ as DOCFINDER_VERSION
@@ -28,18 +35,27 @@ from docfinder.embedding.encoder import (
     ollama_tag_for_modalities,
 )
 from docfinder.index.indexer import Indexer
+from docfinder.index.jobs import IndexJobQueue, run_index_event
 from docfinder.index.reranker import Reranker
 from docfinder.index.search import Searcher, SearchResult
 from docfinder.index.storage import SQLiteVectorStore
+from docfinder.index.watcher import FolderWatcher, WatchEvent, audit_indexed_documents, reconcile
 from docfinder.ollama import (
     OllamaEmbedder,
     OllamaError,
-    OllamaLLM,
+    OpenAICompatLLM,
     is_local_url,
-    list_ollama_models,
+    list_server_models,
 )
+from docfinder.rag.engine import RAGEngine
 from docfinder.settings import load_settings, normalize_modalities
 from docfinder.settings import save_settings as _save_settings
+from docfinder.utils.files import (
+    AUDIO_VIDEO_EXTENSIONS,
+    CODE_EXTENSIONS,
+    IMAGE_EXTENSIONS,
+    TEXT_EXTENSIONS,
+)
 from docfinder.web import updater
 from docfinder.web.frontend import router as frontend_router
 
@@ -56,11 +72,7 @@ def _build_embedder_from_settings() -> EmbeddingModel | OllamaEmbedder:
     modalities = tuple(normalize_modalities(settings.get("embedding_modalities")))
     if settings.get("embedding_backend") == "ollama" and settings.get("ollama_url"):
         ollama_model = settings.get("embedding_model") or ollama_tag_for_modalities(modalities)
-        return OllamaEmbedder(
-            settings["ollama_url"],
-            ollama_model,
-            api_key=settings.get("ollama_api_key") or "",
-        )
+        return OllamaEmbedder(settings["ollama_url"], ollama_model)
     config = AppConfig()
     model_name = settings.get("embedding_model") or config.model_name
     return EmbeddingModel(EmbeddingConfig(model_name=model_name, modalities=modalities))
@@ -161,11 +173,443 @@ async def lifespan(app: FastAPI):
     # Pre-load the embedder in the background so the server starts (and the
     # desktop window opens) without waiting for the model download/load.
     threading.Thread(target=_preload_embedder, daemon=True).start()
+    # Watched-folder sync: start the observer and catch up on offline changes.
+    try:
+        _start_sync()
+        threading.Thread(target=_startup_sync, daemon=True).start()
+    except Exception:  # pragma: no cover - defensive
+        LOGGER.exception("failed to start folder sync")
     yield
+    await asyncio.to_thread(_stop_sync)
 
 
 app = FastAPI(title="DocFinder Web", version=DOCFINDER_VERSION, lifespan=lifespan)
 app.include_router(frontend_router)
+
+
+# ── Watched-folder sync ────────────────────────────────────────────────────
+
+_EMBED_LOCK = threading.Lock()
+_sync_store_lock = threading.Lock()
+_sync_state: dict[str, Any] = {"watcher": None, "queue": None, "store": None}
+
+
+def _sync_store() -> SQLiteVectorStore:
+    if _sync_state["store"] is None:
+        db_path = _resolve_db_path(None)
+        embedder = _get_embedder()
+        _sync_state["store"] = SQLiteVectorStore(db_path, dimension=embedder.dimension)
+    return _sync_state["store"]
+
+
+def _sync_runner(event) -> None:
+    # shortcut: <one embedder shared by jobs and queries>, <serialize before sharing more>
+    modalities = load_settings().get("embedding_modalities") or ["text"]
+    with _EMBED_LOCK, _sync_store_lock:
+        run_index_event(
+            event,
+            store=_sync_store(),
+            embedder=_get_embedder(),
+            modalities=modalities,
+        )
+
+
+def _start_sync() -> None:
+    folders = load_settings().get("watched_folders") or []
+    if not folders:
+        return
+    sync_queue = IndexJobQueue(_sync_runner)
+    sync_queue.start()
+    watcher = FolderWatcher(sync_queue.submit, debounce=2.0)
+    watcher.start(folders)
+    _sync_state.update(watcher=watcher, queue=sync_queue)
+    LOGGER.info("watched-folder sync started for %s", folders)
+
+
+def _stop_sync() -> None:
+    watcher = _sync_state.get("watcher")
+    sync_queue = _sync_state.get("queue")
+    if watcher is not None:
+        watcher.stop()
+    if sync_queue is not None:
+        sync_queue.stop(join=True)
+    store = _sync_state.get("store")
+    if store is not None:
+        with _sync_store_lock:
+            store.close()
+    _sync_state.update(watcher=None, queue=None, store=None)
+
+
+def _startup_sync() -> None:
+    """Reconcile watched folders, then audit every indexed file, once per start."""
+    try:
+        folders = load_settings().get("watched_folders") or []
+        if _sync_state.get("queue") is None:
+            sync_queue = IndexJobQueue(_sync_runner)
+            sync_queue.start()
+            _sync_state["queue"] = sync_queue
+        submit = _sync_state["queue"].submit
+        if folders:
+            count = reconcile(folders, _sync_store(), on_event=submit)
+            LOGGER.info("startup reconcile queued %d events", count)
+        # Watched folders are covered above; audit the rest of the index.
+        audit_store = SQLiteVectorStore(_resolve_db_path(None), dimension=0)
+        try:
+            count = audit_indexed_documents(audit_store, on_event=submit, skip_folders=folders)
+        finally:
+            audit_store.close()
+        LOGGER.info("startup audit queued %d events", count)
+    except Exception:  # pragma: no cover - defensive
+        LOGGER.exception("startup sync failed")
+
+
+class SyncFoldersPayload(BaseModel):
+    add: List[str] = []
+    remove: List[str] = []
+
+
+@app.get("/sync/status")
+async def sync_status() -> dict:
+    """Watched folders plus pending job count for the sync card."""
+    settings = load_settings()
+    sync_queue = _sync_state.get("queue")
+    return {
+        "watched_folders": settings.get("watched_folders", []),
+        "pending": sync_queue.pending if sync_queue else 0,
+    }
+
+
+@app.post("/sync/folders")
+async def sync_folders(payload: SyncFoldersPayload) -> dict:
+    """Add or remove watched folders; restarts the observer on success."""
+    add = [a.strip() for a in payload.add if a and a.strip()]
+    remove = {r.strip() for r in payload.remove if r and r.strip()}
+
+    validated: List[Path] = []
+    if add:
+        validated = _validate_paths(add)  # 400/403/404 on bad input
+
+    settings = load_settings()
+    folders = [f for f in settings.get("watched_folders", []) if str(f).strip() not in remove]
+    for folder in validated:
+        if str(folder) not in folders:
+            folders.append(str(folder))
+    settings["watched_folders"] = folders
+    _save_settings(settings)
+
+    _stop_sync()
+    _start_sync()
+    return {"watched_folders": folders}
+
+
+@app.post("/sync/reconcile")
+def sync_reconcile() -> dict:
+    """Manually catch up watched folders; returns queued event count."""
+    folders = load_settings().get("watched_folders") or []
+    if not folders:
+        return {"events": 0}
+    if _sync_state.get("queue") is None:
+        sync_queue = IndexJobQueue(_sync_runner)
+        sync_queue.start()
+        _sync_state["queue"] = sync_queue
+    store = _sync_store()
+    count = reconcile(folders, store, on_event=lambda ev: _sync_state["queue"].submit(ev))
+    return {"events": count}
+
+
+# ── Organization: collections, favorites ──────────────────────────────────
+
+
+class CollectionPayload(BaseModel):
+    name: str
+    db: Path | None = None
+
+
+class CollectionDocsPayload(BaseModel):
+    document_ids: List[int]
+    db: Path | None = None
+
+
+class FavoritePayload(BaseModel):
+    favorite: bool
+    db: Path | None = None
+
+
+class NotePayload(BaseModel):
+    text: str
+    source: str = "manual"
+    prompt: str | None = None
+    db: Path | None = None
+
+
+class NoteUpdatePayload(BaseModel):
+    text: str
+    db: Path | None = None
+
+
+class GenerateNotePayload(BaseModel):
+    document_id: int
+    prompt: str
+    page: int | None = None
+    db: Path | None = None
+
+
+def _open_org_store(db: Path | None) -> SQLiteVectorStore:
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+    return SQLiteVectorStore(resolved_db, dimension=0)
+
+
+def _embed_note(text: str) -> bytes:
+    embedder = _get_embedder()
+    with _EMBED_LOCK:
+        vectors = embedder.embed([text])
+    vector = np.asarray(vectors, dtype="float32")[0]
+    return vector.tobytes()
+
+
+@app.get("/collections")
+async def collections_list(db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        return {"collections": store.list_collections()}
+    finally:
+        store.close()
+
+
+@app.post("/collections")
+async def collections_create(payload: CollectionPayload) -> dict:
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Empty collection name")
+    store = _open_org_store(payload.db)
+    try:
+        try:
+            with store.transaction():
+                cid = store.add_collection(name)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"id": cid, "name": name}
+    finally:
+        store.close()
+
+
+@app.patch("/collections/{collection_id}")
+async def collections_rename(collection_id: int, payload: CollectionPayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        with store.transaction():
+            renamed = store.rename_collection(collection_id, payload.name.strip())
+        if not renamed:
+            raise HTTPException(status_code=404, detail="Collection not found")
+        return {"id": collection_id, "name": payload.name.strip()}
+    finally:
+        store.close()
+
+
+@app.delete("/collections/{collection_id}")
+async def collections_delete(collection_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            deleted = store.delete_collection(collection_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Collection not found")
+        return {"deleted": True}
+    finally:
+        store.close()
+
+
+@app.post("/collections/{collection_id}/documents")
+async def collections_assign(collection_id: int, payload: CollectionDocsPayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        if not store.connection.execute(
+            "SELECT id FROM collections WHERE id = ?", (collection_id,)
+        ).fetchone():
+            raise HTTPException(status_code=404, detail="Collection not found")
+        with store.transaction():
+            for doc_id in payload.document_ids:
+                current = [c["id"] for c in store.get_document_collections(doc_id)]
+                if collection_id not in current:
+                    current.append(collection_id)
+                store.set_document_collections(doc_id, current)
+        return {"collection_id": collection_id, "document_ids": payload.document_ids}
+    finally:
+        store.close()
+
+
+@app.delete("/collections/{collection_id}/documents/{document_id}")
+async def collections_unassign(
+    collection_id: int, document_id: int, db: Path | None = None
+) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            current = [c["id"] for c in store.get_document_collections(document_id)]
+            if collection_id in current:
+                current.remove(collection_id)
+                store.set_document_collections(document_id, current)
+        return {"collection_id": collection_id, "document_id": document_id}
+    finally:
+        store.close()
+
+
+@app.post("/documents/{document_id}/favorite")
+async def documents_favorite(document_id: int, payload: FavoritePayload) -> dict:
+    store = _open_org_store(payload.db)
+    try:
+        row = store.connection.execute(
+            "SELECT id FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        with store.transaction():
+            store.set_favorite(document_id, payload.favorite)
+        return {"id": document_id, "favorite": payload.favorite}
+    finally:
+        store.close()
+
+
+# ── Notes (post-its) ───────────────────────────────────────────────────────
+
+
+@app.get("/documents/{document_id}/notes")
+async def notes_list(document_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        return {"notes": store.list_notes(document_id)}
+    finally:
+        store.close()
+
+
+@app.post("/documents/{document_id}/notes")
+def notes_create(document_id: int, payload: NotePayload) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty note text")
+    store = _open_org_store(payload.db)
+    try:
+        row = store.connection.execute(
+            "SELECT id FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        embedding = _embed_note(text)
+        with store.transaction():
+            note_id = store.add_note(
+                document_id,
+                text,
+                source=payload.source,
+                prompt=payload.prompt,
+                embedding=embedding,
+            )
+        return {"id": note_id}
+    finally:
+        store.close()
+
+
+@app.patch("/notes/{note_id}")
+def notes_update(note_id: int, payload: NoteUpdatePayload) -> dict:
+    text = payload.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Empty note text")
+    store = _open_org_store(payload.db)
+    try:
+        embedding = _embed_note(text)
+        with store.transaction():
+            updated = store.update_note(note_id, text, embedding=embedding)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Note not found")
+        return {"id": note_id, "text": text}
+    finally:
+        store.close()
+
+
+@app.delete("/notes/{note_id}")
+async def notes_delete(note_id: int, db: Path | None = None) -> dict:
+    store = _open_org_store(db)
+    try:
+        with store.transaction():
+            deleted = store.delete_note(note_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Note not found")
+        return {"deleted": True}
+    finally:
+        store.close()
+
+
+@app.post("/notes/generate")
+def notes_generate(payload: GenerateNotePayload) -> dict:
+    """Draft a note with the local LLM. Never saves: the user reviews first."""
+    if _rag_llm is None:
+        raise HTTPException(
+            status_code=503,
+            detail="RAG model not loaded. Enable AI Chat in Settings and download a model first.",
+        )
+    prompt = payload.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Empty prompt")
+
+    store = _open_org_store(payload.db)
+    try:
+        doc_row = store.connection.execute(
+            "SELECT id, privacy FROM documents WHERE id = ?", (payload.document_id,)
+        ).fetchone()
+        if doc_row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        if (
+            doc_row["privacy"]
+            and isinstance(_rag_llm, OpenAICompatLLM)
+            and not is_local_url(_rag_llm.base_url)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="This document is marked 100% privacy - note generation "
+                "requires a local or localhost LLM",
+            )
+
+        n_ctx = getattr(_rag_llm, "n_ctx", 4096)
+        budget = max((n_ctx - 800) * 4, 1000)
+        if payload.page is not None:
+            context_chunks = store.get_context_by_page(
+                payload.document_id, payload.page, max_chars=budget
+            )
+        else:
+            context_chunks = []
+            total = 0
+            rows = store.connection.execute(
+                "SELECT text FROM chunks WHERE document_id = ? ORDER BY chunk_index",
+                (payload.document_id,),
+            ).fetchall()
+            for row in rows:
+                if total + len(row["text"]) > budget:
+                    remaining = budget - total
+                    if remaining > 100:
+                        context_chunks.append({"text": row["text"][:remaining]})
+                    break
+                context_chunks.append({"text": row["text"]})
+                total += len(row["text"])
+        if not context_chunks:
+            raise HTTPException(status_code=404, detail="No chunks found for this document")
+        context = "\n\n".join(c["text"] for c in context_chunks)
+    finally:
+        store.close()
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You write short memory notes about documents. Use ONLY the passage "
+                "provided. Reply with the note alone (max 60 words), no preamble, "
+                "in the same language as the user's prompt."
+            ),
+        },
+        {"role": "user", "content": f"Passage:\n{context}\n\nPrompt: {prompt}"},
+    ]
+    draft = _rag_llm.chat(messages, max_tokens=200, temperature=0.2)
+    return {"draft": draft.strip()[:400]}
 
 
 class SearchPayload(BaseModel):
@@ -173,6 +617,9 @@ class SearchPayload(BaseModel):
     db: Path | None = None
     top_k: int = 10
     folders: List[str] = []
+    collection_ids: List[int] = []
+    favorite: bool | None = None
+    include_notes: bool = False
 
 
 class OpenRequest(BaseModel):
@@ -215,14 +662,13 @@ class SettingsPayload(BaseModel):
     embedding_model: str | None = None
     embedding_modalities: List[str] | None = None
     ollama_url: str | None = None
-    ollama_api_key: str | None = None
     llm_backend: str | None = None
     llm_model: str | None = None
+    theme: str | None = None
 
 
 class OllamaModelsPayload(BaseModel):
     url: str | None = None
-    api_key: str | None = None
 
 
 _EMBEDDER_RESET_KEYS = (
@@ -230,9 +676,8 @@ _EMBEDDER_RESET_KEYS = (
     "embedding_model",
     "embedding_modalities",
     "ollama_url",
-    "ollama_api_key",
 )
-_LLM_RESET_KEYS = ("llm_backend", "llm_model", "rag_model", "ollama_url", "ollama_api_key")
+_LLM_RESET_KEYS = ("llm_backend", "llm_model", "rag_model", "ollama_url")
 
 
 def _resolve_db_path(db: Path | None) -> Path:
@@ -275,7 +720,15 @@ async def search_documents(payload: SearchPayload) -> dict[str, List[SearchResul
     searcher = Searcher(embedder, store, reranker=reranker)
     folders = [f.strip() for f in payload.folders if f and f.strip()]
     try:
-        results = searcher.search(query, top_k=top_k, folders=folders if folders else None)
+        with _EMBED_LOCK:
+            results = searcher.search(
+                query,
+                top_k=top_k,
+                folders=folders if folders else None,
+                collection_ids=payload.collection_ids or None,
+                favorite=payload.favorite,
+                include_notes=payload.include_notes,
+            )
     except ValueError as exc:
         # e.g. index built with a different embedding model - tell the user
         # instead of leaking a raw 500.
@@ -319,26 +772,27 @@ def _load_rag_llm(model_name: str | None = None) -> None:
     local llama.cpp GGUF pipeline.
     """
     global _rag_llm
+    if _rag_llm is not None:
+        # Free the previous model before loading another: two llama.cpp/Metal
+        # instances at once can crash the process.
+        _rag_llm = None
+        gc.collect()
     settings = load_settings()
-    ollama_llm = (
-        settings.get("llm_backend") == "ollama"
+    server_llm = (
+        settings.get("llm_backend") in ("ollama", "server")
         and bool(settings.get("llm_model"))
         and bool(settings.get("ollama_url"))
     )
-    if ollama_llm:
+    if server_llm:
         _rag_download["status"] = "loading"
         _rag_download["error"] = None
         try:
-            list_ollama_models(settings["ollama_url"], api_key=settings.get("ollama_api_key") or "")
+            list_server_models(settings["ollama_url"])
         except OllamaError as exc:
             _rag_download["status"] = "error"
             _rag_download["error"] = str(exc)
             return
-        _rag_llm = OllamaLLM(
-            settings["ollama_url"],
-            settings["llm_model"],
-            api_key=settings.get("ollama_api_key") or "",
-        )
+        _rag_llm = OpenAICompatLLM(settings["ollama_url"], settings["llm_model"])
         _rag_download["status"] = "ready"
         return
 
@@ -408,13 +862,19 @@ def _schedule_rag_load(model_name: str | None = None) -> None:
 
     async def _run() -> None:
         try:
-            await asyncio.to_thread(_load_rag_llm, model_name)
+            await asyncio.to_thread(_load_rag_llm_locked, model_name)
         except Exception as exc:
             LOGGER.exception("RAG model download/load failed: %s", exc)
             _rag_download["status"] = "error"
             _rag_download["error"] = str(exc)
 
     asyncio.create_task(_run())
+
+
+def _load_rag_llm_locked(model_name: str | None = None) -> None:
+    """Serialize model loads so two servers are never started at the same time."""
+    with _rag_llm_lock:
+        _load_rag_llm(model_name)
 
 
 @app.get("/rag/models")
@@ -462,6 +922,8 @@ async def rag_download(model_name: str | None = None) -> dict:
     """Start downloading and loading the RAG model in background."""
     if _rag_download["status"] in ("downloading", "loading"):
         return {"status": "already_running"}
+    if _rag_llm is not None and model_name is None:
+        return {"status": "ready"}
 
     # Read user preference from settings
     settings = load_settings()
@@ -507,7 +969,7 @@ async def rag_chat(payload: RAGPayload) -> dict:
 
         if (
             row["privacy"]
-            and isinstance(_rag_llm, OllamaLLM)
+            and isinstance(_rag_llm, OpenAICompatLLM)
             and not is_local_url(_rag_llm.base_url)
         ):
             raise HTTPException(
@@ -584,6 +1046,384 @@ async def rag_chat(payload: RAGPayload) -> dict:
         store.close()
 
     return {"answer": answer, "context_chunks_used": len(context_chunks)}
+
+
+class AskPayload(BaseModel):
+    question: str
+    history: List[dict] = []
+    db: Path | None = None
+    folders: List[str] = []
+    collection_ids: List[int] = []
+    favorite: bool | None = None
+    include_notes: bool = True
+    top_k: int = 8
+    max_per_doc: int = 2
+
+
+def _ask_engine(resolved_db: Path) -> tuple[SQLiteVectorStore, RAGEngine]:
+    """Open a store and wire a RAGEngine against the app singletons."""
+    embedder = _get_embedder()
+    reranker = _get_reranker()
+    store = SQLiteVectorStore(resolved_db, dimension=embedder.dimension)
+    searcher = Searcher(embedder, store, reranker=reranker)
+    return store, RAGEngine(searcher, store, _rag_llm)
+
+
+def _ask_privacy_blocked(store: SQLiteVectorStore, payload: AskPayload) -> bool:
+    """A remote Ollama LLM must not read privacy-marked documents in scope."""
+    if not (isinstance(_rag_llm, OpenAICompatLLM) and not is_local_url(_rag_llm.base_url)):
+        return False
+
+    sql = "SELECT COUNT(*) AS n FROM documents d WHERE d.privacy = 1"
+    params: list[Any] = []
+    conditions: list[str] = []
+
+    folders = [f.strip() for f in payload.folders if f and f.strip()]
+    if folders:
+        clauses = []
+        for folder in folders:
+            norm = store._normalize_folder(folder)
+            clauses.append("(REPLACE(d.path, '\\', '/') = ? OR REPLACE(d.path, '\\', '/') LIKE ?)")
+            params.extend([norm, norm + "/%"])
+        conditions.append("(" + " OR ".join(clauses) + ")")
+
+    if payload.collection_ids:
+        placeholders = ",".join("?" for _ in payload.collection_ids)
+        conditions.append(
+            "d.id IN (SELECT document_id FROM document_collections"
+            f" WHERE collection_id IN ({placeholders}))"
+        )
+        params.extend(payload.collection_ids)
+
+    if payload.favorite is not None:
+        conditions.append("d.favorite = ?")
+        params.append(int(payload.favorite))
+
+    if conditions:
+        sql += " AND " + " AND ".join(conditions)
+    row = store.connection.execute(sql, params).fetchone()
+    return row["n"] > 0
+
+
+def _prepared_privacy_blocked(store: SQLiteVectorStore, prepared) -> bool:
+    """Defense in depth: never send a retrieved privacy doc to a remote LLM."""
+    if not (isinstance(_rag_llm, OpenAICompatLLM) and not is_local_url(_rag_llm.base_url)):
+        return False
+    doc_ids = {
+        citation.document_id
+        for citation, _ in prepared.contexts
+        if citation.document_id is not None and citation.document_id >= 0
+    }
+    if not doc_ids:
+        return False
+    placeholders = ",".join("?" for _ in doc_ids)
+    row = store.connection.execute(
+        f"SELECT COUNT(*) AS n FROM documents WHERE privacy = 1 AND id IN ({placeholders})",
+        list(doc_ids),
+    ).fetchone()
+    return row["n"] > 0
+
+
+def _ask_validate(payload: AskPayload) -> Path:
+    """Shared guards for /rag/ask and /rag/ask/stream."""
+    if not payload.question.strip():
+        raise HTTPException(status_code=400, detail="Empty question")
+    if _rag_llm is None:
+        raise HTTPException(
+            status_code=503,
+            detail="RAG model not loaded. Enable AI Chat in Settings and download a model first.",
+        )
+    resolved_db = _resolve_db_path(payload.db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+    return resolved_db
+
+
+@app.post("/rag/ask")
+async def rag_ask(payload: AskPayload) -> dict:
+    """Answer one question across the library, citing numbered passages."""
+    resolved_db = _ask_validate(payload)
+    store, engine = _ask_engine(resolved_db)
+    try:
+        if _ask_privacy_blocked(store, payload):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "The search scope includes 100% privacy documents - "
+                    "chat requires a local or localhost LLM"
+                ),
+            )
+        with _EMBED_LOCK:
+            prepared = await asyncio.to_thread(
+                engine.prepare,
+                payload.question.strip(),
+                top_k=max(1, min(payload.top_k, 20)),
+                max_per_doc=max(1, min(payload.max_per_doc, 5)),
+                folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
+                collection_ids=payload.collection_ids or None,
+                favorite=payload.favorite,
+                include_notes=payload.include_notes,
+                history=payload.history,
+            )
+        if _prepared_privacy_blocked(store, prepared):
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "The retrieved context includes 100% privacy documents - "
+                    "chat requires a local or localhost LLM"
+                ),
+            )
+        answer_text = await asyncio.to_thread(engine.generate, prepared)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        store.close()
+
+    return {
+        "answer": answer_text,
+        "sources": [asdict(c) for c, _ in prepared.contexts],
+        "candidates": prepared.candidates,
+        "passages": len(prepared.contexts),
+        "confident": prepared.confident,
+        "mode": "history_only" if prepared.history_only else "documents",
+    }
+
+
+@app.post("/rag/ask/stream")
+async def rag_ask_stream(payload: AskPayload):
+    """SSE stream for a cited answer: status → sources → tokens → done."""
+    resolved_db = _ask_validate(payload)
+    store, engine = _ask_engine(resolved_db)
+    if _ask_privacy_blocked(store, payload):
+        store.close()
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "The search scope includes 100% privacy documents - "
+                "chat requires a local or localhost LLM"
+            ),
+        )
+
+    events: "queue.Queue" = queue.Queue()
+
+    def _sse(obj: dict) -> str:
+        return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+    def _work() -> None:
+        try:
+            with _EMBED_LOCK:
+                prepared = engine.prepare(
+                    payload.question.strip(),
+                    top_k=max(1, min(payload.top_k, 20)),
+                    max_per_doc=max(1, min(payload.max_per_doc, 5)),
+                    folders=[f.strip() for f in payload.folders if f and f.strip()] or None,
+                    collection_ids=payload.collection_ids or None,
+                    favorite=payload.favorite,
+                    include_notes=payload.include_notes,
+                    history=payload.history,
+                )
+            if _prepared_privacy_blocked(store, prepared):
+                events.put(
+                    {
+                        "type": "error",
+                        "detail": "The retrieved context includes 100% privacy "
+                        "documents - chat requires a local or localhost LLM",
+                    }
+                )
+                return
+            sources = [asdict(c) for c, _ in prepared.contexts]
+            mode = "history_only" if prepared.history_only else "documents"
+            events.put({"type": "status", "state": "reading"})
+            events.put(
+                {
+                    "type": "sources",
+                    "sources": sources,
+                    "candidates": prepared.candidates,
+                    "confident": prepared.confident,
+                    "mode": mode,
+                }
+            )
+            events.put({"type": "status", "state": "writing"})
+            answer = engine.generate(
+                prepared,
+                stream=True,
+                on_token=lambda token: events.put({"type": "token", "text": token}),
+            )
+            events.put(
+                {
+                    "type": "done",
+                    "answer": answer,
+                    "sources": sources,
+                    "candidates": prepared.candidates,
+                    "confident": prepared.confident,
+                    "mode": mode,
+                }
+            )
+        except Exception as exc:  # pragma: no cover - defensive
+            LOGGER.exception("rag ask stream failed")
+            events.put({"type": "error", "detail": str(exc)})
+        finally:
+            events.put(None)
+            store.close()
+
+    async def _event_stream():
+        yield _sse({"type": "status", "state": "searching"})
+        worker = threading.Thread(target=_work, daemon=True)
+        worker.start()
+        while True:
+            item = await asyncio.to_thread(events.get)
+            if item is None:
+                break
+            yield _sse(item)
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream")
+
+
+_AUDIO_EXTS = frozenset({".wav", ".mp3", ".m4a", ".flac", ".ogg"})
+_PREVIEW_TEXT_PREVIEW_CHARS = 200_000
+
+
+def _preview_kind(suffix: str, metadata: dict) -> str:
+    if suffix == ".pdf":
+        return "pdf"
+    if suffix in IMAGE_EXTENSIONS:
+        return "image"
+    if suffix in AUDIO_VIDEO_EXTENSIONS:
+        return "audio" if suffix in _AUDIO_EXTS else "video"
+    if suffix in (TEXT_EXTENSIONS | CODE_EXTENSIONS):
+        return "text"
+    return "office"
+
+
+@app.get("/preview/media/{document_id}")
+def preview_media(document_id: int, db: Path | None = None):
+    """Serve the raw file of a document, resolved only via the database."""
+    from fastapi.responses import FileResponse
+
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    store = SQLiteVectorStore(resolved_db, dimension=0)
+    try:
+        row = store.connection.execute(
+            "SELECT path FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+    finally:
+        store.close()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    path = Path(row["path"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found on disk: {path}")
+    return FileResponse(path)
+
+
+@app.get("/preview/{document_id}/{chunk_index}")
+def preview_chunk(document_id: int, chunk_index: int, db: Path | None = None) -> dict:
+    """Render one chunk of a document for the preview drawer.
+
+    The file path is resolved ONLY from the database row (never from the
+    request), so this endpoint can never read arbitrary files.
+    """
+    import fitz
+
+    from docfinder.ingestion.pdf_loader import render_pdf_page_image
+
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    store = SQLiteVectorStore(resolved_db, dimension=0)
+    try:
+        doc_row = store.connection.execute(
+            "SELECT id, path, title FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+        if doc_row is None:
+            raise HTTPException(status_code=404, detail="Document not found")
+        chunk_row = store.connection.execute(
+            "SELECT text, metadata FROM chunks WHERE document_id = ? AND chunk_index = ?",
+            (document_id, chunk_index),
+        ).fetchone()
+        if chunk_row is None:
+            raise HTTPException(status_code=404, detail="Chunk not found")
+    finally:
+        store.close()
+
+    path = Path(doc_row["path"])
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found on disk: {path}")
+
+    text = chunk_row["text"] or ""
+    metadata = json.loads(chunk_row["metadata"]) if chunk_row["metadata"] else {}
+    kind = _preview_kind(path.suffix.lower(), metadata)
+
+    out: dict[str, Any] = {
+        "kind": kind,
+        "title": doc_row["title"] or path.name,
+        "path": str(path),
+        "text": text,
+    }
+
+    if kind == "pdf":
+        try:
+            pdf = fitz.open(path)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=f"Cannot open PDF: {exc}") from exc
+        try:
+            out["total_pages"] = pdf.page_count
+            page_no = max(1, min(int(metadata.get("page") or 1), pdf.page_count))
+            out["page"] = page_no
+            page = pdf[page_no - 1]
+            needle = " ".join(text[:120].split())
+            highlights: list[list[float]] = []
+            if needle:
+                try:
+                    for rect in (page.search_for(needle) or [])[:4]:
+                        highlights.append(
+                            [
+                                round(rect.x0 / page.rect.width, 4),
+                                round(rect.y0 / page.rect.height, 4),
+                                round(rect.width / page.rect.width, 4),
+                                round(rect.height / page.rect.height, 4),
+                            ]
+                        )
+                except Exception:  # pragma: no cover - defensive
+                    highlights = []
+            out["highlights"] = highlights
+            image = render_pdf_page_image(path, page_no, dpi=110)
+            buf = io.BytesIO()
+            image.save(buf, format="PNG")
+            out["image"] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        finally:
+            pdf.close()
+
+    elif kind == "text":
+        try:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=f"Cannot read file: {exc}") from exc
+        if len(raw) > _PREVIEW_TEXT_PREVIEW_CHARS:
+            raw = raw[:_PREVIEW_TEXT_PREVIEW_CHARS]
+        lines = raw.splitlines()
+        line_start = metadata.get("line_start")
+        line_end = metadata.get("line_end")
+        if line_start is not None:
+            start = max(1, int(line_start) - 8)
+            end = min(len(lines), int(line_end or line_start) + 8)
+        else:
+            start = 1
+            end = min(len(lines), 40)
+        out["lines"] = {"start": start, "end": end}
+        out["text"] = "\n".join(lines[start - 1 : end]) or raw[:400]
+
+    elif kind in ("image", "audio", "video"):
+        out["media_url"] = f"/preview/media/{document_id}"
+        if metadata.get("start_sec") is not None:
+            out["timestamp"] = float(metadata["start_sec"])
+
+    return out
 
 
 def _open_pdf_at_page(path: Path, page: int) -> bool:
@@ -685,6 +1525,42 @@ async def spotlight_hide() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _pick_folder_native() -> str | None:
+    """Open a native OS folder picker dialog and return the selected path, or None."""
+    if sys.platform == "darwin":
+        script = (
+            'POSIX path of (choose folder with prompt "Select a folder to index in DocFinder:")'
+        )
+        proc = subprocess.run(
+            ["/usr/bin/osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip().rstrip("/")
+        return None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        chosen = filedialog.askdirectory(title="Select folder to index")
+        root.destroy()
+        return chosen or None
+    except Exception:
+        return None
+
+
+@app.post("/index/pick-folder")
+async def pick_index_folder() -> dict[str, str | None]:
+    """Open a native folder picker from the local server (works in web & desktop modes)."""
+    chosen = await asyncio.to_thread(_pick_folder_native)
+    return {"path": chosen}
+
+
 @app.get("/documents")
 async def list_documents(db: Path | None = None) -> dict[str, Any]:
     """List all indexed documents in the database."""
@@ -698,6 +1574,23 @@ async def list_documents(db: Path | None = None) -> dict[str, Any]:
     store = SQLiteVectorStore(resolved_db, dimension=0)
     try:
         documents = store.list_documents()
+        collections_by_doc: dict[int, list[dict]] = {}
+        for row in store.connection.execute(
+            "SELECT dc.document_id, c.id, c.name FROM document_collections dc"
+            " JOIN collections c ON c.id = dc.collection_id"
+        ).fetchall():
+            collections_by_doc.setdefault(int(row["document_id"]), []).append(
+                {"id": int(row["id"]), "name": row["name"]}
+            )
+        note_counts = {
+            int(row["document_id"]): int(row["n"])
+            for row in store.connection.execute(
+                "SELECT document_id, COUNT(*) AS n FROM document_notes GROUP BY document_id"
+            ).fetchall()
+        }
+        for document in documents:
+            document["collections"] = collections_by_doc.get(document["id"], [])
+            document["note_count"] = note_counts.get(document["id"], 0)
         stats = store.get_stats()
     finally:
         store.close()
@@ -782,28 +1675,23 @@ async def get_settings() -> dict:
 
 def _public_settings(settings: dict) -> dict:
     public = dict(settings)
-    public["has_ollama_api_key"] = bool(public.pop("ollama_api_key", ""))
     public["embedding_modalities"] = normalize_modalities(public.get("embedding_modalities"))
     public["modality_specs"] = list(MODALITY_SPECS.values())
     return public
 
 
-@app.post("/api/ollama/models")
-async def ollama_models(payload: OllamaModelsPayload) -> dict:
-    """List models on an Ollama server. Never raises: returns connected=false on error."""
+@app.post("/api/server/models")
+async def server_models(payload: OllamaModelsPayload) -> dict:
+    """List models on a local OpenAI-compatible server. Never raises."""
     settings = load_settings()
     base_url = payload.url or settings.get("ollama_url") or ""
-    saved_url = (settings.get("ollama_url") or "").rstrip("/")
-    key = payload.api_key
-    if key is None:
-        key = (settings.get("ollama_api_key") or "") if base_url.rstrip("/") == saved_url else ""
     if not base_url:
-        return {"connected": False, "models": [], "error": "No Ollama URL configured"}
+        return {"connected": False, "models": [], "error": "No server URL configured"}
     try:
-        models = await asyncio.to_thread(list_ollama_models, base_url, api_key=key, timeout=5)
+        models = await asyncio.to_thread(list_server_models, base_url, timeout=5)
         return {"connected": True, "models": models, "error": None}
     except OllamaError:
-        return {"connected": False, "models": [], "error": "Could not connect to Ollama server"}
+        return {"connected": False, "models": [], "error": "Could not connect to local server"}
 
 
 @app.post("/index/reindex")
@@ -873,6 +1761,85 @@ def _require_available_sources(entries: list[dict[str, Any]]) -> list[dict[str, 
     return entries
 
 
+def _snapshot_user_data(conn) -> dict[str, Any]:
+    """User-authored data keyed by document path, for a safe index rebuild."""
+    notes = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT n.text, n.source, n.prompt, n.created_at, n.updated_at,"
+            " d.path AS doc_path"
+            " FROM document_notes n JOIN documents d ON d.id = n.document_id"
+        ).fetchall()
+    ]
+    memberships = [
+        (r["path"], int(r["collection_id"]))
+        for r in conn.execute(
+            "SELECT d.path AS path, dc.collection_id"
+            " FROM document_collections dc JOIN documents d ON d.id = dc.document_id"
+        ).fetchall()
+    ]
+    favorites = {
+        r["path"]: {"favorite": int(r["favorite"]), "privacy": int(r["privacy"])}
+        for r in conn.execute("SELECT path, favorite, privacy FROM documents").fetchall()
+    }
+    return {"notes": notes, "memberships": memberships, "favorites": favorites}
+
+
+def _restore_user_data(conn, snapshot: dict[str, Any], *, embedder) -> None:
+    """Re-attach notes, collections and favorites to the rebuilt document ids."""
+    id_by_path = {
+        r["path"]: int(r["id"]) for r in conn.execute("SELECT id, path FROM documents").fetchall()
+    }
+    conn.execute("DELETE FROM document_notes")
+    conn.execute("DELETE FROM document_collections")
+
+    note_vectors = None
+    notes = snapshot.get("notes") or []
+    if notes and embedder is not None:
+        try:
+            note_vectors = np.asarray(embedder.embed([n["text"] for n in notes]), dtype="float32")
+        except Exception:  # pragma: no cover - embedding backend hiccup
+            LOGGER.exception("Could not re-embed notes during reindex; keeping text only")
+            note_vectors = None
+
+    for index, note in enumerate(notes):
+        doc_id = id_by_path.get(note["doc_path"])
+        if doc_id is None:
+            continue
+        blob = sqlite3.Binary(note_vectors[index].tobytes()) if note_vectors is not None else None
+        conn.execute(
+            "INSERT INTO document_notes"
+            "(document_id, text, source, prompt, embedding, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                doc_id,
+                note["text"],
+                note["source"],
+                note["prompt"],
+                blob,
+                note["created_at"],
+                note["updated_at"],
+            ),
+        )
+
+    for path, collection_id in snapshot.get("memberships") or []:
+        doc_id = id_by_path.get(path)
+        if doc_id is not None:
+            conn.execute(
+                "INSERT OR IGNORE INTO document_collections(document_id, collection_id)"
+                " VALUES (?, ?)",
+                (doc_id, collection_id),
+            )
+
+    for path, flags in (snapshot.get("favorites") or {}).items():
+        doc_id = id_by_path.get(path)
+        if doc_id is not None:
+            conn.execute(
+                "UPDATE documents SET favorite = ?, privacy = MAX(privacy, ?) WHERE id = ?",
+                (flags["favorite"], flags["privacy"], doc_id),
+            )
+
+
 def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
     embedder = _get_embedder()
     dimension = embedder.dimension
@@ -881,9 +1848,11 @@ def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
         staging_db = resolved_db.with_name(f".{resolved_db.name}.{job_id}.reindex")
         _ensure_db_parent(resolved_db)
         conn = sqlite3.connect(resolved_db)
+        conn.row_factory = sqlite3.Row
         try:
             # Hold SQLite's cross-process write reservation through rebuild and replacement.
             conn.execute("BEGIN IMMEDIATE")
+            snapshot = _snapshot_user_data(conn)
             row = conn.execute("SELECT value FROM meta WHERE key = 'source_paths'").fetchone()
             available = _require_available_sources(
                 _normalize_source_manifest(json.loads(row[0]) if row else [])
@@ -928,8 +1897,10 @@ def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
             conn.execute("DELETE FROM meta")
             conn.execute(
                 """INSERT INTO documents
-                   (id, path, title, sha256, mtime, size, privacy, created_at, updated_at)
-                   SELECT id, path, title, sha256, mtime, size, privacy, created_at, updated_at
+                   (id, path, title, sha256, mtime, size, privacy, favorite,
+                    created_at, updated_at)
+                   SELECT id, path, title, sha256, mtime, size, privacy, favorite,
+                          created_at, updated_at
                    FROM rebuilt.documents"""
             )
             conn.execute(
@@ -939,6 +1910,7 @@ def _rebuild_index(resolved_db: Path, job: dict) -> dict[str, Any]:
                    FROM rebuilt.chunks"""
             )
             conn.execute("INSERT INTO meta (key, value) SELECT key, value FROM rebuilt.meta")
+            _restore_user_data(conn, snapshot, embedder=embedder)
             conn.commit()
             return merged
         except Exception:
@@ -1019,9 +1991,9 @@ async def update_settings(payload: SettingsPayload) -> dict:
         "embedding_model",
         "embedding_modalities",
         "ollama_url",
-        "ollama_api_key",
         "llm_backend",
         "llm_model",
+        "theme",
     ):
         value = getattr(payload, field)
         if value is not None:
@@ -1251,12 +2223,79 @@ async def get_index_status(job_id: str) -> dict[str, Any]:
     return job
 
 
+@app.post("/index/reprocess-scanned")
+async def reprocess_scanned(db: Path | None = None) -> dict[str, Any]:
+    """Re-index documents that have scanned pages without OCR text."""
+    resolved_db = _resolve_db_path(db)
+    if not resolved_db.exists():
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    store = SQLiteVectorStore(resolved_db, dimension=0)
+    try:
+        rows = store.connection.execute(
+            """
+            SELECT DISTINCT d.path AS path
+            FROM documents d
+            JOIN chunks c ON c.document_id = d.id
+            WHERE c.metadata LIKE '%pdf_page_image%'
+              AND (c.metadata NOT LIKE '%"ocr"%' OR c.metadata IS NULL)
+            """
+        ).fetchall()
+        paths = [r["path"] for r in rows if Path(r["path"]).is_file()]
+    finally:
+        store.close()
+
+    if not paths:
+        return {"status": "ok", "job_id": None, "queued": 0}
+
+    job_id = str(uuid.uuid4())
+    job: dict[str, Any] = {
+        "id": job_id,
+        "status": "running",
+        "processed": 0,
+        "total": len(paths),
+        "current_file": "",
+        "stats": None,
+        "error": None,
+    }
+    _index_jobs[job_id] = job
+
+    async def _run() -> None:
+        try:
+            embedder = _get_embedder()
+            job_store = SQLiteVectorStore(resolved_db, dimension=embedder.dimension)
+            try:
+                for path in paths:
+                    with _EMBED_LOCK:
+                        run_index_event(
+                            WatchEvent(path=path, kind="changed"),
+                            store=job_store,
+                            embedder=embedder,
+                            force=True,
+                            modalities=load_settings().get("embedding_modalities") or ["text"],
+                        )
+                    job["processed"] += 1
+                    job["current_file"] = path
+            finally:
+                job_store.close()
+            job["status"] = "complete"
+        except Exception as exc:
+            LOGGER.exception("Reprocess-scanned job %s failed: %s", job_id, exc)
+            job["status"] = "error"
+            job["error"] = str(exc)
+
+    asyncio.create_task(_run())
+    return {"status": "ok", "job_id": job_id, "queued": len(paths)}
+
+
 @app.get("/system/info")
 async def get_system_info() -> dict[str, Any]:
     """Return RAM + runtime backend and indexing strategy details."""
+    from docfinder.ingestion.ocr import ocr_installed
+
     memory = await asyncio.to_thread(_get_memory_info)
     runtime = await asyncio.to_thread(_get_runtime_info)
-    return {**memory, **runtime, "version": DOCFINDER_VERSION}
+    return {**memory, **runtime, "version": DOCFINDER_VERSION, "ocr_installed": ocr_installed()}
 
 
 @app.post("/system/update/check")

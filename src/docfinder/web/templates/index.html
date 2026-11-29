@@ -81,6 +81,7 @@
       }
 
       * { box-sizing: border-box; margin: 0; padding: 0; }
+      [hidden] { display: none !important; }
 
       body {
         background: var(--bg-0);
@@ -232,12 +233,7 @@
         to { opacity: 1; transform: scale(1) translateY(0); }
       }
 
-      @media (prefers-color-scheme: dark) {
-        .spotlight-box {
-          background: rgba(18, 18, 26, 0.95);
-          border-color: rgba(255,255,255,0.08);
-        }
-      }
+      /* The overlay follows the in-app theme variables, not the OS scheme. */
 
       .spotlight-search-bar {
         display: flex;
@@ -249,6 +245,21 @@
         flex-shrink: 0;
       }
       .spotlight-search-icon { color: var(--text-3); flex-shrink: 0; }
+      .spotlight-esc-kbd {
+        font-size: 11px; color: var(--text-3);
+        background: var(--bg-2); border: 1px solid var(--border);
+        padding: 2px 6px; border-radius: 5px; cursor: pointer; font-family: inherit;
+      }
+      #spotlight-results .spot-item {
+        display: flex; align-items: center; gap: 12px;
+        padding: 9px 12px; border-radius: 9px; cursor: pointer;
+      }
+      #spotlight-results .spot-item.active,
+      #spotlight-results .spot-item:hover { background: var(--primary-light); }
+      #spotlight-results .spot-body { flex: 1; min-width: 0; }
+      #spotlight-results .spot-title { font-size: 13px; font-weight: 600; color: var(--text-0); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #spotlight-results .spot-sub { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #spotlight-results .spot-key { margin-left: auto; font-size: 11px; color: var(--text-3); flex-shrink: 0; }
 
       #spotlight-input {
         flex: 1;
@@ -264,15 +275,15 @@
       #spotlight-input::placeholder { color: var(--text-3); }
 
       .spotlight-spinner {
-        width: 14px; height: 14px;
-        border: 2px solid var(--border);
-        border-top-color: var(--primary);
-        border-radius: 50%;
-        animation: spin 0.7s linear infinite;
+        width: 16px; height: 16px;
+        color: var(--primary);
         flex-shrink: 0;
         display: none;
       }
-      .spotlight-spinner.active { display: block; }
+      .spotlight-spinner.active { display: inline-flex; }
+      .spotlight-spinner path { animation: wvBreathe 1.15s ease-in-out infinite; }
+      .spotlight-spinner path:nth-child(2) { animation-delay: 0.16s; }
+      .spotlight-spinner path:nth-child(3) { animation-delay: 0.32s; }
 
       #spotlight-results {
         overflow-y: auto;
@@ -542,7 +553,6 @@
       .btn-primary:hover:not(:disabled) {
         background: var(--primary-hover);
         box-shadow: 0 4px 12px var(--primary-glow);
-        transform: translateY(-1px);
       }
 
       .btn-secondary {
@@ -844,7 +854,12 @@
         align-self: flex-start;
         background: var(--bg-2);
         color: var(--text-0);
+        white-space: normal;
       }
+      .chat-msg.assistant .ask-answer-text { font-size: inherit; line-height: inherit; }
+      .chat-msg.assistant .ask-answer-text > :first-child { margin-top: 0; }
+      .chat-msg.assistant .ask-answer-text > :last-child { margin-bottom: 0; }
+      .chat-msg.assistant .ask-answer-text code { background: var(--bg-1); }
       .chat-msg.system {
         align-self: center;
         background: var(--bg-3);
@@ -951,6 +966,7 @@
 
       .documents-table tbody tr {
         transition: background var(--transition);
+        cursor: pointer;
       }
 
       .documents-table tbody tr:hover td { background: var(--bg-2); }
@@ -1118,6 +1134,19 @@
       .modal-text  { color: var(--text-2); font-size: 0.85rem; margin-bottom: 1rem; line-height: 1.5; }
 
       .modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+
+      [data-tip] { position: relative; }
+      [data-tip]::after {
+        content: attr(data-tip);
+        position: absolute; bottom: calc(100% + 8px); left: 0; z-index: 10;
+        width: max-content; max-width: 230px; white-space: normal; text-align: left;
+        background: var(--text-0); color: var(--bg-1);
+        font-size: 11.5px; font-weight: 500; line-height: 1.45;
+        padding: 7px 9px; border-radius: 7px; box-shadow: var(--shadow-md);
+        opacity: 0; visibility: hidden; pointer-events: none;
+        transition: opacity .12s, visibility .12s;
+      }
+      [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; visibility: visible; }
 
       /* ── Bulk actions ─────────────────────────────────────────────────────── */
       .select-all-bar {
@@ -1354,214 +1383,1018 @@
         .hero-title { font-size: 1.35rem; }
       }
     </style>
+    <style>
+      /* ── DocFinder 3.0 shell: sidebar, Ask, preview drawer, wave identity ── */
+      :root { --wave-violet: #6366f1; }
+      @media (prefers-color-scheme: dark) { :root { --wave-violet: #818cf8; } }
+
+      .app-shell {
+        display: grid;
+        grid-template-columns: 232px minmax(0, 1fr);
+        gap: 0;
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 0 1.5rem;
+        align-items: start;
+      }
+      @media (max-width: 900px) { .app-shell { grid-template-columns: 1fr; } .sidebar { display: none; } }
+
+      .sidebar {
+        position: sticky;
+        top: calc(var(--header-h) + 12px);
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        padding: 0.9rem 0.9rem 1.2rem;
+        margin-top: 1rem;
+        background: var(--bg-1);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-sm);
+      }
+      .sidebar .tab {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-height: 34px;
+        padding: 0 0.7rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.88rem;
+        color: var(--text-2);
+        background: transparent;
+        border: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .sidebar .tab.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+      .sidebar .tab:hover { color: var(--text-0); }
+      .sidebar-label {
+        margin: 0.9rem 0.4rem 0.3rem;
+        font-size: 0.64rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--text-3);
+        font-weight: 700;
+      }
+      .sidebar-collection {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        min-height: 28px;
+        padding: 0 0.7rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.82rem;
+        color: var(--text-2);
+        cursor: pointer;
+      }
+      .sidebar-collection:hover { color: var(--text-0); background: var(--bg-2); }
+      .sidebar-collection .count { margin-left: auto; font-size: 0.68rem; color: var(--text-3); }
+      .sidebar-collection .tag-dot {
+        width: 8px; height: 8px; border-radius: 50%; background: #9aa0b4; flex-shrink: 0; cursor: pointer;
+      }
+      .sidebar-collection:hover .tag-dot { transform: scale(1.15); }
+
+      /* Inline tag editor + preset colors */
+      .tag-inline-editor {
+        display: flex; flex-direction: column; gap: 6px;
+        padding: 7px 9px; margin: 0 2px 3px;
+        border: 1px solid var(--primary-light);
+        border-radius: var(--radius-sm);
+        background: var(--bg-1);
+      }
+      .tag-inline-top { display: flex; align-items: center; gap: 7px; }
+      .tag-inline-top .tag-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+      .tag-inline-input {
+        flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+        font: inherit; font-size: 12.5px; color: var(--text-0);
+      }
+      .tag-color-palette { display: flex; gap: 6px; padding-left: 2px; }
+      .tag-swatch {
+        width: 12px; height: 12px; border-radius: 50%; padding: 0;
+        border: 1.5px solid transparent; cursor: pointer;
+      }
+      .tag-swatch:hover { transform: scale(1.15); }
+      .tag-swatch.selected { border-color: var(--text-0); transform: scale(1.12); }
+
+      .tag-ctx-menu {
+        position: fixed; z-index: 9999; display: none;
+        min-width: 150px; padding: 4px;
+        background: var(--bg-1); border: 1px solid var(--border);
+        border-radius: 9px; box-shadow: var(--shadow-xl);
+      }
+      .tag-ctx-menu.open { display: block; }
+      .tag-ctx-item {
+        width: 100%; padding: 6px 10px; border: 0; border-radius: 6px;
+        background: transparent; text-align: left; font: inherit; font-size: 12px;
+        color: var(--text-0); cursor: pointer;
+      }
+      .tag-ctx-item:hover { background: var(--bg-2); }
+      .tag-ctx-item.danger { color: var(--danger); }
+      .sidebar .sync-card {
+        margin-top: 0.9rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.55rem 0.7rem;
+        font-size: 0.74rem;
+        color: var(--text-2);
+      }
+      .sidebar .sync-card .dot {
+        display: inline-block;
+        width: 7px; height: 7px;
+        border-radius: 50%;
+        background: var(--success);
+        margin-right: 0.35rem;
+      }
+
+      /* Wave mark */
+      .wave-mark { overflow: visible; }
+      .wave-mark .wv-mid { stroke: var(--wave-violet); }
+
+      /* Ask view */
+      #ask-section { display: none; }
+      #ask-section.active { display: block; }
+      .ask-wrap { max-width: 760px; margin: 0 auto; }
+      .ask-log { display: flex; flex-direction: column; gap: 1rem; padding: 1rem 0 1.2rem; min-height: 30vh; }
+      .ask-question {
+        align-self: flex-end;
+        max-width: 78%;
+        background: var(--primary-light);
+        border: 1px solid var(--border);
+        border-radius: var(--radius) var(--radius) 4px var(--radius);
+        padding: 0.6rem 0.9rem;
+        font-size: 0.88rem;
+        line-height: 1.5;
+      }
+      .ask-answer { max-width: 100%; }
+      .ask-answer-head { display: flex; align-items: center; gap: 0.45rem; font-size: 0.74rem; font-weight: 600; color: var(--text-2); margin-bottom: 0.4rem; }
+      .ask-answer-text { font-size: 0.98rem; line-height: 1.65; }
+      .ask-answer-text p { margin: 0 0 8px; }
+      .ask-answer-text p:last-child { margin-bottom: 0; }
+      .ask-answer-text h1, .ask-answer-text h2, .ask-answer-text h3, .ask-answer-text h4 {
+        font-size: 13px; font-weight: 650; margin: 10px 0 5px; line-height: 1.35;
+      }
+      .ask-answer-text ul, .ask-answer-text ol { margin: 4px 0 8px 18px; }
+      .ask-answer-text li { margin-bottom: 3px; }
+      .ask-answer-text code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11.5px; background: var(--bg-2); border: 1px solid var(--border);
+        border-radius: 4px; padding: 0 4px;
+      }
+      .ask-answer-text pre {
+        background: #181a24; color: #f3f4f6; padding: 8px 10px; border-radius: 6px;
+        overflow-x: auto; margin: 6px 0 8px; font-size: 11.5px; line-height: 1.5;
+      }
+      .ask-answer-text pre code { background: none; border: none; padding: 0; color: inherit; }
+      .ask-answer-text blockquote {
+        background: var(--bg-2); border-left: 3px solid var(--primary);
+        border-radius: 5px; padding: 7px 10px; margin: 6px 0 8px;
+        font-size: 12px; color: var(--text-1);
+      }
+      .ask-answer-text table { width: 100%; border-collapse: collapse; margin: 6px 0 8px; font-size: 11.5px; }
+      .ask-answer-text th, .ask-answer-text td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+      .ask-answer-text th { background: var(--bg-2); font-weight: 600; }
+      .ask-cite {
+        display: inline-grid; place-items: center;
+        min-width: 17px; height: 17px; padding: 0 4px; margin: 0 1px;
+        border-radius: 4px; background: var(--primary-light); color: var(--primary);
+        font-size: 0.66rem; font-weight: 700; vertical-align: 2px; cursor: pointer;
+      }
+      .ask-status { display: flex; align-items: flex-start; gap: 0.6rem; }
+      .ask-avatar {
+        width: 30px; height: 30px; flex: 0 0 30px;
+        border-radius: var(--radius-sm);
+        background: var(--primary-light);
+        display: grid; place-items: center;
+        color: var(--text-0);
+      }
+      .ask-avatar .wave-mark { width: 23px; height: 23px; }
+      .ask-avatar.searching .wv1 { animation: wvRipple 1.5s ease-in-out infinite; }
+      .ask-avatar.searching .wv2 { animation: wvRipple 1.5s ease-in-out .16s infinite; }
+      .ask-avatar.searching .wv3 { animation: wvRipple 1.5s ease-in-out .32s infinite; }
+      .ask-avatar.reading .wv1, .ask-avatar.reading .wv2, .ask-avatar.reading .wv3 {
+        stroke-dasharray: 100; stroke-dashoffset: 100;
+        animation: wvDraw 2.6s ease-in-out infinite;
+      }
+      .ask-avatar.writing .wv1, .ask-avatar.writing .wv2, .ask-avatar.writing .wv3 {
+        stroke-dasharray: 100; stroke-dashoffset: 100;
+        animation: wvDraw 2s ease-out infinite;
+      }
+      .ask-avatar.idle .wave-mark { animation: wvBreathe 4.5s ease-in-out infinite; }
+      .ask-status-line { font-size: 0.8rem; font-weight: 600; color: var(--text-2); padding-top: 3px; }
+      .ask-status-sub { font-size: 0.7rem; color: var(--text-3); margin-top: 2px; }
+      .ask-dots { display: inline-flex; gap: 3px; margin-left: 4px; }
+      .ask-dots i { width: 3px; height: 3px; border-radius: 50%; background: var(--primary); display: block; animation: wvDot 1.2s ease-in-out infinite; }
+      .ask-dots i:nth-child(2) { animation-delay: .15s; }
+      .ask-dots i:nth-child(3) { animation-delay: .3s; }
+      .ask-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.5rem; margin-top: 0.8rem; }
+      .ask-source {
+        border: 1px solid var(--border); background: var(--bg-1);
+        border-radius: var(--radius-sm); padding: 0.55rem 0.65rem; cursor: pointer; text-align: left;
+      }
+      .ask-source:hover { border-color: var(--primary); }
+      .ask-source .src-top { display: flex; align-items: center; justify-content: space-between; font-size: 0.6rem; color: var(--text-3); }
+      .ask-source .src-name { font-size: 0.74rem; font-weight: 600; margin-top: 0.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ask-source .src-meta { font-size: 0.64rem; color: var(--text-3); margin-top: 2px; }
+      .ask-source .src-snip { font-size: 0.68rem; color: var(--text-2); line-height: 1.45; margin-top: 0.3rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .ask-source .src-note { font-size: 0.58rem; font-weight: 700; letter-spacing: 0.06em; color: #b45309; background: #fef3c7; border-radius: 3px; padding: 1px 4px; }
+      .ask-composer { display: flex; gap: 0.5rem; align-items: center; }
+      .ask-composer input {
+        flex: 1; padding: 0.65rem 0.9rem;
+        border-radius: var(--radius); border: 1px solid var(--border);
+        background: var(--bg-1); color: var(--text-0); font-size: 0.9rem;
+      }
+      .ask-composer input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+      .ask-trace { font-size: 0.68rem; color: var(--text-3); margin-top: 0.5rem; }
+      @keyframes wvRipple { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+      @keyframes wvDraw { 0% { stroke-dashoffset: 100; } 30%,100% { stroke-dashoffset: 0; } }
+      @keyframes wvBreathe { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-0.8px); } }
+      @keyframes wvDot { 0%,100% { opacity: .25; } 50% { opacity: 1; } }
+      @media (prefers-reduced-motion: reduce) {
+        .ask-avatar *, .wave-mark *, .ask-dots i { animation: none !important; }
+      }
+
+      /* Preview drawer */
+      #preview-drawer {
+        position: fixed; top: 0; right: 0; bottom: 0;
+        width: min(420px, 92vw);
+        background: var(--bg-1);
+        border-left: 1px solid var(--border);
+        box-shadow: var(--shadow-xl);
+        transform: translateX(105%);
+        transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        z-index: 300;
+        display: flex; flex-direction: column;
+      }
+      #preview-drawer.open { transform: translateX(0); }
+      .preview-head { display: flex; align-items: center; justify-content: space-between; padding: 0.8rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.8rem; font-weight: 600; color: var(--text-2); }
+      .preview-body { flex: 1; overflow: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.9rem; }
+      /* Keep tall pages/notes at their real height so the body can scroll;
+         without this the flex children shrink and clip the PDF page. */
+      .preview-body > * { flex-shrink: 0; }
+      .preview-page { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: #fff; }
+      .preview-page img { display: block; width: 100%; }
+      .preview-hl { position: absolute; background: rgba(250, 204, 21, 0.28); border-radius: 0; box-shadow: none; pointer-events: none; }
+      .preview-text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; line-height: 1.6; white-space: pre-wrap; color: var(--text-1); background: var(--bg-2); border-radius: var(--radius-sm); padding: 0.8rem; max-height: 55vh; overflow: auto; }
+      .preview-text mark { background: #fde68a; color: inherit; border-radius: 2px; padding: 0 2px; }
+      .preview-foot { border-top: 1px solid var(--border); padding: 0.7rem 1rem; display: flex; gap: 0.5rem; }
+      .preview-foot .btn { flex: 1; text-align: center; }
+      .preview-media { width: 100%; border-radius: var(--radius-sm); background: #000; }
+      .postit {
+        background: #fff7d6; border: 1px solid #f0e0a6; border-radius: 5px;
+        padding: 0.6rem 0.7rem 0.55rem; color: #5b4a12; position: relative;
+        box-shadow: 0 8px 20px rgba(120, 90, 20, 0.12);
+      }
+      .postit::after { content: ''; position: absolute; top: 0; right: 0; border-style: solid; border-width: 0 13px 13px 0; border-color: transparent #f3e6b5 transparent transparent; }
+      .postit-head { display: flex; align-items: center; gap: 0.4rem; }
+      .postit-label { font-size: 0.6rem; font-weight: 800; letter-spacing: 0.1em; color: #a16207; }
+      .postit-source { font-size: 0.6rem; color: #b08a2e; }
+      .postit-ai { margin-left: auto; font-size: 0.74rem; color: #a16207; background: transparent; border: none; cursor: pointer; }
+      .postit-text { font-size: 0.78rem; line-height: 1.55; margin-top: 0.3rem; }
+      .postit-actions { display: flex; gap: 0.5rem; margin-top: 0.4rem; font-size: 0.62rem; color: #a16207; }
+      .postit-actions button { background: transparent; border: none; color: #a16207; cursor: pointer; font-size: 0.62rem; }
+      .postit textarea {
+        width: 100%; min-height: 70px; margin-top: 0.3rem;
+        background: transparent; border: 1px dashed #d9c879; border-radius: 4px;
+        color: #5b4a12; font: inherit; font-size: 0.78rem; padding: 0.35rem; resize: vertical;
+      }
+      .note-chip { font-size: 0.6rem; color: #a16207; background: #fef3c7; border-radius: 3px; padding: 1px 4px; margin-left: 4px; }
+
+    <style>
+      /* ── DocFinder 3.0 — design system (direction A) ─────────────────── */
+      :root {
+        --primary: #4f46e5;
+        --primary-hover: #4338ca;
+        --primary-light: rgba(79, 70, 229, .08);
+        --primary-glow: rgba(79, 70, 229, .18);
+        --accent: #6366f1;
+        --bg-0: #f5f5f7;
+        --bg-1: #ffffff;
+        --bg-2: #f2f2f4;
+        --bg-3: #ececef;
+        --text-0: #1d1d1f;
+        --text-1: #424245;
+        --text-2: #6e6e73;
+        --text-3: #a1a1a6;
+        --border: #e6e6e9;
+        --border-subtle: #f0f0f2;
+        --radius-sm: 8px;
+        --radius: 11px;
+        --radius-lg: 14px;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, .04);
+        --shadow-md: 0 4px 16px rgba(0, 0, 0, .06);
+        --shadow-lg: 0 16px 44px rgba(0, 0, 0, .10);
+      }
+      html[data-theme="light"] {
+        --primary: #4f46e5; --primary-hover: #4338ca;
+        --primary-light: rgba(79, 70, 229, .08);
+        --bg-0: #f5f5f7; --bg-1: #ffffff; --bg-2: #f2f2f4; --bg-3: #ececef;
+        --text-0: #1d1d1f; --text-1: #424245; --text-2: #6e6e73; --text-3: #a1a1a6;
+        --border: #e6e6e9; --border-subtle: #f0f0f2;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, .04);
+        --shadow-md: 0 4px 16px rgba(0, 0, 0, .06);
+        --shadow-lg: 0 16px 44px rgba(0, 0, 0, .10);
+        color-scheme: light;
+      }
+      html[data-theme="dark"] {
+        --primary: #818cf8;
+        --primary-hover: #a5b4fc;
+        --primary-light: rgba(129, 140, 248, .14);
+        --bg-0: #0a0a0f;
+        --bg-1: #12121a;
+        --bg-2: #1a1a24;
+        --bg-3: #22222f;
+        --text-0: #f3f4f6;
+        --text-1: #d1d5db;
+        --text-2: #9ca3af;
+        --text-3: #6b7280;
+        --border: #23232e;
+        --border-subtle: #1c1c26;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, .2);
+        --shadow-md: 0 4px 16px rgba(0, 0, 0, .3);
+        --shadow-lg: 0 16px 44px rgba(0, 0, 0, .5);
+        color-scheme: dark;
+      }
+      html, body { height: 100%; }
+      body { background: var(--bg-0); color: var(--text-0); padding: 0; margin: 0; }
+      body::before { display: none; }
+      header { display: none; }
+      .section { max-width: none; }
+      .section.active { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+      .app-shell {
+        display: grid;
+        grid-template-columns: 236px minmax(0, 1fr);
+        gap: 0;
+        width: 100%;
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        height: 100vh;
+        align-items: stretch;
+      }
+      .sidebar {
+        position: sticky;
+        top: 0;
+        height: 100vh;
+        margin: 0;
+        padding: 16px 12px 12px;
+        border: 0;
+        border-right: 1px solid var(--border);
+        border-radius: 0;
+        background: var(--bg-1);
+        box-shadow: none;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .sidebar .brand { padding: 2px 8px 14px; font-size: 13.5px; font-weight: 650; }
+      .sidebar .tab {
+        min-height: 32px;
+        padding: 0 9px;
+        font-size: 12.5px;
+        color: var(--text-2);
+        border-radius: 7px;
+      }
+      .sidebar .tab.active { background: var(--primary-light); color: var(--primary); }
+      .sidebar .tab:hover { background: var(--bg-2); color: var(--text-0); }
+      .sidebar .new-chat {
+        margin-bottom: 8px;
+        min-height: 32px;
+        border-radius: 7px;
+        font-size: 11.5px;
+        background: var(--primary);
+        box-shadow: none;
+      }
+      .sidebar .side-label { margin: 16px 8px 5px; color: var(--text-3); }
+      .sidebar .collections a { min-height: 28px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+      .sidebar .collections a:hover { background: var(--bg-2); }
+      .sidebar .sync-card {
+        margin: 10px 2px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 9px 10px;
+        background: var(--bg-1);
+        font-size: 10.5px;
+      }
+      .sidebar .settings { font-size: 12px; }
+      main {
+        max-width: none;
+        width: 100%;
+        margin: 0;
+        padding: 22px 28px 18px;
+        background: var(--bg-1);
+        min-width: 0;
+        min-height: 0;
+        height: 100vh;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      main > .section { overflow: auto; }
+      .main-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 14px;
+        flex: 0 0 auto;
+      }
+      .main-head h1 { font-size: 21px; font-weight: 650; letter-spacing: -.02em; color: var(--text-0); }
+      .main-head p { font-size: 11px; color: var(--text-2); margin-top: 3px; }
+      .head-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+      .head-chip {
+        display: inline-flex; align-items: center; gap: 6px;
+        font-size: 10px; color: var(--text-2);
+        border: 1px solid var(--border); background: var(--bg-1);
+        border-radius: 999px; padding: 5px 9px;
+      }
+      .head-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+
+      /* Buttons & fields */
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+        min-height: 30px; padding: 0 10px;
+        border-radius: 7px; border: 1px solid transparent;
+        font-size: 11px; font-weight: 500; cursor: pointer;
+        transition: background .15s, border-color .15s, color .15s;
+      }
+      .btn-primary { background: var(--primary); color: #fff; }
+      .btn-primary:hover { background: var(--primary-hover); }
+      .btn-secondary { background: var(--bg-1); border-color: var(--border); color: var(--text-2); }
+      .btn-secondary:hover { border-color: var(--text-3); color: var(--text-0); }
+      .btn-ghost { background: transparent; color: var(--text-2); }
+      .btn-ghost:hover { background: var(--bg-2); color: var(--text-0); }
+      .btn-danger { background: var(--danger); color: #fff; }
+      .btn-sm { min-height: 26px; padding: 0 8px; font-size: 10px; border-radius: 6px; }
+      .form-input, .form-select {
+        min-height: 32px; padding: 0 9px;
+        border: 1px solid var(--border); border-radius: 7px;
+        background: var(--bg-1); color: var(--text-0); font-size: 12px;
+      }
+      .form-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+      .card {
+        background: var(--bg-1);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: none;
+        padding: 14px;
+      }
+      .card-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+      .card-title { font-size: 12px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+      .card-title svg { color: var(--primary); }
+      .stat-card { background: var(--bg-2); border: 1px solid var(--border); border-radius: 9px; }
+      .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+
+      /* Ask */
+      #ask-section { display: none; }
+      #ask-section.active { display: flex; flex: 1; min-height: 0; }
+      .ask-wrap { max-width: 820px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+      .ask-log { flex: 1; overflow: auto; padding: 4px 0 12px; }
+      .ask-question {
+        align-self: flex-end; max-width: 74%;
+        background: var(--primary-light); border: 1px solid var(--border);
+        border-radius: 12px 12px 4px 12px; padding: 9px 13px;
+        font-size: 12.5px; line-height: 1.55;
+      }
+      .ask-answer-head { font-size: 10.5px; color: var(--text-2); margin-bottom: 6px; }
+      .ask-answer-text { font-size: 14px; line-height: 1.65; color: var(--text-0); }
+      .ask-cite {
+        display: inline-grid; place-items: center;
+        min-width: 16px; height: 16px; padding: 0 4px; margin: 0 1px;
+        border-radius: 4px; background: var(--primary-light); color: var(--primary);
+        font-size: 9px; font-weight: 700; vertical-align: 1px; cursor: pointer;
+      }
+      .ask-avatar { width: 28px; height: 28px; flex: 0 0 28px; border-radius: 7px; background: var(--primary-light); }
+      .ask-avatar .wave-mark { width: 21px; height: 21px; }
+      .ask-status-line { font-size: 11px; }
+      .ask-status-sub { font-size: 9.5px; }
+      .ask-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 12px; }
+      .ask-source { border: 1px solid var(--border); background: var(--bg-1); border-radius: 9px; padding: 9px 10px; }
+      .ask-source .src-name { font-size: 10px; }
+      .ask-source .src-meta { font-size: 9px; }
+      .ask-source .src-snip { font-size: 9.5px; }
+      .composer { flex: 0 0 auto; padding-top: 10px; }
+      .composer-box { border: 1px solid var(--border); border-radius: 11px; background: var(--bg-1); padding: 9px 11px 7px; box-shadow: none; }
+      .composer-box:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+      .composer-box input { font-size: 12px; }
+      .filter-chip { font-size: 9px; background: var(--bg-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 7px; color: var(--text-2); }
+      .send { width: 26px; height: 26px; border-radius: 7px; background: var(--primary); }
+
+      /* Search */
+      .searchbar { display: flex; align-items: center; gap: 9px; border: 1px solid var(--border); background: var(--bg-1); border-radius: 10px; padding: 10px 12px; }
+      .searchbar svg { width: 15px; height: 15px; color: var(--text-3); flex: 0 0 auto; }
+      .searchbar input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 13px; color: var(--text-0); }
+      .filters-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; align-items: center; }
+      .chip { font-size: 9.5px; color: var(--text-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; background: var(--bg-1); cursor: pointer; }
+      .chip.active { background: var(--primary-light); color: var(--primary); border-color: transparent; font-weight: 600; }
+      .results-head { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+      .result-row { display: flex; gap: 10px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; margin-top: 8px; background: var(--bg-1); }
+      .result-row.active { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+      .file-badge {
+        display: inline-flex; align-items: center; justify-content: center; align-self: flex-start;
+        min-width: 38px; padding: 2px 6px; border-radius: 5px;
+        font-size: 9px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+        background: var(--bg-2); color: var(--text-2); flex-shrink: 0;
+      }
+      .file-badge.pdf   { background: #fdecec; color: #c93b3b; }
+      .file-badge.doc   { background: #eaf1ff; color: #2b5fd9; }
+      .file-badge.audio { background: #fff4df; color: #b86b11; }
+      .file-badge.mail  { background: #f1ebff; color: #6b3fd9; }
+      .file-badge.md    { background: #e9f7ef; color: #1d7f4e; }
+      .res-body { flex: 1; min-width: 0; }
+      .res-top { display: flex; align-items: center; gap: 7px; }
+      .res-title { font-size: 12px; font-weight: 600; color: var(--text-0); }
+      .res-meta { font-size: 9.5px; color: var(--text-3); margin-top: 2px; }
+      .res-snip { font-size: 10.5px; color: var(--text-2); line-height: 1.5; margin-top: 5px; }
+      .res-snip mark { background: var(--mark, #fef3c7); color: inherit; border-radius: 2px; padding: 0 2px; }
+      .res-actions { display: flex; gap: 10px; margin-top: 7px; font-size: 9px; font-weight: 600; color: var(--primary); align-items: center; flex-wrap: wrap; }
+      .res-actions button { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+      .res-actions button:hover { text-decoration: underline; }
+      .res-actions .ask-doc-link { display: inline-flex; align-items: center; gap: 4px; }
+      .res-actions .ask-doc-link svg { width: 11px; height: 11px; }
+      .res-score { font-size: 9px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+      /* Library */
+      .lib-toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+      .documents-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+      .documents-table thead th { text-align: left; font-size: 8.5px; letter-spacing: .09em; text-transform: uppercase; color: var(--text-3); font-weight: 700; padding: 8px; border-bottom: 1px solid var(--border); }
+      .documents-table tbody td { padding: 8px; border-bottom: 1px solid var(--border); color: var(--text-2); }
+      .documents-table tbody tr.selected td { background: var(--primary-light); }
+      .doc-title { color: var(--text-0); font-weight: 500; }
+      .doc-path { color: var(--text-3); font-size: 9.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .star-btn { color: var(--text-3); font-size: 12px; background: none; border: none; cursor: pointer; padding: 0 2px; }
+      .star-btn.on { color: var(--warning); }
+      .note-count { font-size: 7.5px; color: #a16207; background: #fef3c7; border-radius: 3px; padding: 1px 4px; margin-left: 4px; }
+      .coll-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 9px; color: var(--text-2); border: 1px solid var(--border); background: var(--bg-2); border-radius: 999px; padding: 2px 7px; cursor: pointer; position: relative; }
+      .coll-chip .swatch { width: 6px; height: 6px; border-radius: 2px; background: var(--primary); }
+      #tag-picker-modal .pk-row { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-0); padding: 7px 6px; border-radius: 6px; cursor: pointer; }
+      #tag-picker-modal .pk-row:hover { background: var(--bg-2); }
+      .index-panel { border: 1px solid var(--border); background: var(--bg-1); border-radius: 11px; padding: 11px 12px; margin-bottom: 12px; }
+      .index-panel .ix-head { display: flex; align-items: center; gap: 8px; font-size: 10.5px; font-weight: 650; }
+      .index-panel .ix-status { font-size: 9px; color: var(--text-3); display: inline-flex; gap: 5px; align-items: center; }
+      .index-panel .ix-status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+      .index-panel .ix-folders { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .folder-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 9.5px; color: var(--text-0); background: var(--bg-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; }
+      .folder-chip .rm { color: var(--text-3); cursor: pointer; }
+      .index-panel .ix-sub { font-size: 9px; color: var(--text-3); margin-top: 7px; }
+      .index-panel .form-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 9px; }
+      .index-panel .form-row .form-input { flex: 1; min-width: 240px; }
+
+      /* Settings */
+      #settings-section { display: none; }
+      #settings-section.active { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-content: start; overflow: auto; padding-right: 2px; }
+      #settings-section .card { margin: 0; }
+      #settings-section .card:first-child { grid-column: 1 / -1; }
+      .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border-subtle); }
+      .setting-row:last-child { border-bottom: 0; }
+      .setting-label { font-size: 11px; color: var(--text-1); }
+      .setting-sub { font-size: 9.5px; color: var(--text-3); }
+      .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+      .seg button { padding: 4px 8px; font-size: 9.5px; color: var(--text-2); background: var(--bg-1); border: 0; cursor: pointer; }
+      .seg button.on { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+
+      /* Preview rail */
+      #preview-drawer { width: min(400px, 92vw); border-left: 1px solid var(--border); background: var(--bg-1); }
+      .preview-head { padding: 12px 14px; }
+      .preview-body { padding: 14px; gap: 12px; }
+
+      /* Spotlight */
+      #spotlight-overlay { background: rgba(10, 10, 15, .35); backdrop-filter: blur(6px); }
+      .spotlight-panel { background: var(--bg-1); border: 1px solid var(--border); border-radius: 13px; box-shadow: var(--shadow-lg); }
+
+      @media (max-width: 1180px) {
+        #settings-section.active { grid-template-columns: 1fr; }
+        #settings-section .card:first-child { grid-column: auto; }
+        .ask-sources { grid-template-columns: 1fr 1fr; }
+      }
+      @media (max-width: 900px) {
+        .app-shell { grid-template-columns: 236px minmax(0, 1fr); }
+        .sidebar { display: flex; }
+      }
+      @media (max-width: 760px) {
+        .app-shell { grid-template-columns: 1fr; }
+        .sidebar { display: none; }
+        main { padding: 16px; height: auto; }
+      }
+    </style>
+    <style>
+      /* ── Approved 3-pane skin ─────────────────────────────────────────── */
+      html, html[data-theme="light"] {
+        --primary: #5448e8;
+        --primary-hover: #4438d4;
+        --primary-light: #eef0ff;
+        --primary-glow: rgba(84, 72, 232, .22);
+        --bg-0: #f3f4f7;
+        --bg-1: #ffffff;
+        --bg-2: #f5f6f9;
+        --bg-3: #eef0f6;
+        --text-0: #14161f;
+        --text-1: #3b4054;
+        --text-2: #6e748a;
+        --text-3: #9aa0b4;
+        --border: #e6e8ef;
+        --border-subtle: #f0f1f5;
+        color-scheme: light;
+      }
+      body { font-size: 13.5px; line-height: 1.45; background: var(--bg-1); }
+
+      .app-shell { grid-template-columns: 232px minmax(0, 1fr); background: var(--bg-1); }
+      .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr) var(--preview-w, 334px); }
+      .app-shell.preview-open #preview-drawer { display: flex; }
+      #preview-drawer {
+        display: none; position: relative; width: auto; height: auto;
+        transform: none; box-shadow: none; z-index: auto;
+        border-left: 1px solid var(--border); background: var(--bg-0);
+      }
+      #preview-drawer.open { transform: none; }
+      .preview-resizer {
+        position: absolute; left: -4px; top: 0; bottom: 0; width: 8px;
+        cursor: col-resize; z-index: 2; touch-action: none;
+      }
+      .preview-resizer::after {
+        content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px;
+        border-radius: 2px; background: transparent; transition: background .15s;
+      }
+      .preview-resizer:hover::after,
+      .preview-resizer:focus-visible::after,
+      body.preview-resizing .preview-resizer::after { background: var(--primary); }
+      body.preview-resizing { user-select: none; }
+
+      /* Sidebar */
+      .sidebar { background: var(--bg-0); padding: 16px 12px 14px; gap: 2px; overflow-y: auto; }
+      .sidebar .brand {
+        display: flex; align-items: center; gap: 9px;
+        padding: 2px 8px 14px; font-size: 15px; font-weight: 700;
+        letter-spacing: -0.02em; color: var(--text-0);
+      }
+      .brand-icon {
+        width: 24px; height: 24px; border-radius: 6px;
+        background: var(--primary-light); color: var(--text-0);
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .sidebar-new-chat {
+        display: flex; align-items: center; justify-content: space-between;
+        width: 100%; min-height: 34px; padding: 0 11px; margin-bottom: 12px;
+        border-radius: 9px; font-size: 13px; font-weight: 500;
+        box-shadow: 0 2px 8px rgba(84, 72, 232, .25);
+      }
+      .sidebar .tab {
+        min-height: 36px; padding: 7px 10px; border-radius: 8px;
+        font-size: 13px; font-weight: 500; color: var(--text-1);
+      }
+      .sidebar .tab.active { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+      .sidebar-label {
+        margin: 18px 10px 6px; font-size: 10.5px; font-weight: 600;
+        letter-spacing: .07em; color: var(--text-3);
+      }
+      .sidebar-label button {
+        border: 0; background: transparent; color: var(--text-2);
+        font-size: 14px; cursor: pointer; padding: 2px 5px; border-radius: 4px;
+      }
+      .sidebar-collection { min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; }
+      .sidebar-collection .count { font-size: 11px; }
+      .sidebar-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+      .sync-card {
+        background: var(--bg-1); border: 1px solid var(--border);
+        border-radius: 10px; padding: 9px 11px;
+        font-size: 12px; color: var(--text-2);
+      }
+      .sync-card .sync-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text-0); }
+      .sync-card .sync-title .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+      .sync-card .sync-sub { padding-left: 14px; font-size: 11.5px; color: var(--text-2); }
+
+      /* Main */
+      main { padding: 20px 28px; }
+      .main-head { padding-bottom: 14px; margin-bottom: 14px; flex-wrap: nowrap; }
+      .main-head > div:first-child { min-width: 0; }
+      .main-head h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .head-actions { flex: 0 0 auto; }
+      .main-head h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.025em; }
+      .main-head p { font-size: 12.5px; margin-top: 2px; }
+      .head-chip {
+        font-size: 12px; padding: 5px 11px; border-radius: 999px;
+        background: var(--bg-1); color: var(--text-1);
+      }
+      .btn { min-height: 30px; padding: 0 12px; font-size: 12.5px; border-radius: 8px; }
+      .btn-sm { min-height: 28px; padding: 0 10px; font-size: 12px; }
+      .btn-secondary { background: var(--bg-1); border-color: var(--border); color: var(--text-1); }
+      .chip { font-size: 12px; padding: 4px 11px; }
+
+      /* Ask */
+      .ask-wrap { max-width: none; }
+      .ask-empty { padding: 40px 8px; text-align: center; }
+      .ask-empty-title { font-size: 14px; font-weight: 600; color: var(--text-0); }
+      .ask-empty-sub { font-size: 12.5px; color: var(--text-2); margin-top: 4px; }
+      .ask-log { display: flex; flex-direction: column; gap: 18px; padding: 8px 0 20px; }
+      .ask-question {
+        align-self: flex-end; max-width: 75%;
+        background: var(--primary-light); border: 0;
+        border-radius: 16px; padding: 10px 16px; font-size: 13.5px;
+      }
+      .ask-answer-head { font-size: 12px; margin-bottom: 8px; }
+      .ask-answer-text {
+        font-family: "Iowan Old Style", "Charter", Georgia, serif;
+        font-size: 15.5px; line-height: 1.62; color: var(--text-0);
+      }
+      .ask-answer-text p { margin: 0 0 10px; }
+      .ask-answer-text p:last-child { margin-bottom: 0; }
+      .ask-answer-text ul, .ask-answer-text ol { margin: 6px 0 10px 20px; }
+      .ask-sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+      .ask-answer-text .ask-sources {
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+        font-size: 12px; line-height: 1.45; color: var(--text-0);
+      }
+      .ask-source {
+        display: flex; flex-direction: column; gap: 5px;
+        border: 1px solid var(--border); border-radius: 10px; padding: 12px;
+        background: var(--bg-1); text-align: left; font: inherit; cursor: pointer;
+      }
+      .ask-source:hover { border-color: #c9c7fa; box-shadow: 0 3px 10px rgba(84, 72, 232, .08); }
+      .src-name { font-size: 13px; font-weight: 600; color: var(--text-0); }
+      .src-meta { font-size: 11.5px; color: var(--text-2); }
+      .src-snip { font-size: 12px; color: var(--text-1); line-height: 1.45; }
+      .src-note { align-self: flex-start; }
+      .ask-composer {
+        border: 1px solid #d5d8e2; border-radius: 14px; padding: 10px 12px;
+        background: var(--bg-1); box-shadow: 0 2px 10px rgba(20, 22, 31, .04);
+      }
+      .ask-composer:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-light); }
+      .ask-composer input {
+        border: 0; padding: 0; background: transparent; font-size: 13.5px; min-height: 24px;
+      }
+      .ask-composer input:focus { box-shadow: none; border: 0; }
+      .ask-trace { font-size: 10.5px; }
+
+      /* Search */
+      .searchbar {
+        border: 1px solid #d5d8e2; border-radius: 14px; padding: 10px 14px;
+        background: var(--bg-1); box-shadow: 0 2px 10px rgba(20, 22, 31, .04);
+      }
+      .searchbar input { font-size: 13.5px; }
+      .filters-row { gap: 6px; margin: 12px 0; }
+      .result-row { border-radius: 10px; padding: 12px; gap: 12px; }
+      .res-title { font-size: 13px; }
+      .res-meta { font-size: 11.5px; }
+      .res-snip { font-size: 12px; line-height: 1.45; }
+      .res-actions { font-size: 11.5px; gap: 12px; }
+      .res-score { font-size: 11px; }
+
+      /* Library */
+      #documents-section { overflow: auto; }
+      .index-panel { background: var(--bg-1); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+      .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
+      .stat-card { border-radius: 10px; padding: 12px; background: var(--bg-2); text-align: center; }
+      .stat-value { font-size: 20px; font-weight: 700; color: var(--primary); }
+      .stat-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); }
+      .documents-table { font-size: 13px; }
+      .documents-table th { font-size: 10.5px; padding: 9px 16px; }
+      .documents-table td { padding: 11px 16px; }
+
+      /* Settings: vertical stack */
+      #settings-section.active {
+        display: block !important; grid-template-columns: none !important;
+        overflow-y: auto; padding-bottom: 28px;
+      }
+      #settings-section .card { margin-bottom: 16px; padding: 16px 18px; border-radius: 12px; }
+      #settings-section .card-title { font-size: 14px; }
+      #settings-section .card:first-child { grid-column: auto; }
+
+      /* Preview rail */
+      #preview-drawer .preview-head { padding: 14px 16px; font-size: 12.5px; font-weight: 600; color: var(--text-1); }
+      #preview-drawer .preview-body { padding: 18px; gap: 14px; }
+      #preview-drawer .preview-page {
+        border-radius: 10px; box-shadow: 0 6px 20px rgba(20, 22, 31, .07);
+      }
+      #preview-drawer .preview-text {
+        font-size: 12px; line-height: 1.6; max-height: none;
+        background: var(--bg-1); border: 1px solid var(--border);
+        border-radius: 10px; padding: 16px;
+      }
+      #preview-drawer .preview-foot {
+        padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      }
+      #preview-drawer .preview-foot .btn { min-height: 32px; justify-content: center; }
+      .postit { border-radius: 10px; padding: 12px 14px; box-shadow: none; }
+
+      @media (max-width: 980px) {
+        .app-shell.preview-open { grid-template-columns: 232px minmax(0, 1fr); }
+        /* No room for a third column: the preview becomes an overlay instead
+           of disappearing (Open preview / Note must still do something). */
+        .app-shell.preview-open #preview-drawer {
+          display: flex; position: fixed; top: 0; right: 0; bottom: 0;
+          width: min(var(--preview-w, 420px), 92vw); height: auto; z-index: 300;
+          box-shadow: var(--shadow-xl);
+        }
+      }
+    </style>
   </head>
   <body>
     <!-- ── Spotlight overlay ──────────────────────────────────────────────── -->
+    <!-- ── Preview drawer ─────────────────────────────────────────────────── -->
     <div id="spotlight-overlay" role="dialog" aria-modal="true" aria-label="Quick Search">
       <div class="spotlight-box">
         <div class="spotlight-search-bar">
           <span class="spotlight-search-icon">
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
-              <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.7"/>
-              <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/>
             </svg>
           </span>
-          <input id="spotlight-input" type="text" placeholder="Search your documents… (min 3 chars)"
+          <input id="spotlight-input" type="text" placeholder="Search your documents…"
             autocomplete="off" spellcheck="false"/>
-          <div id="spotlight-spinner" class="spotlight-spinner"></div>
+          <svg id="spotlight-spinner" class="spotlight-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 6c3-2 6-2 9 0s6 2 9 0"/><path d="M2 12c3-2 6-2 9 0s6 2 9 0"/><path d="M2 18c3-2 6-2 9 0s6 2 9 0"/></svg>
+          <kbd class="spotlight-esc-kbd" onclick="hideSpotlightOverlay()">esc</kbd>
         </div>
         <div id="spotlight-results"></div>
         <div class="spotlight-hint-bar">
-          <span><kbd>&uarr;&darr;</kbd> navigate &middot; <kbd>&crarr;</kbd> open &middot; <kbd>Esc</kbd> close</span>
-          <span>DocFinder</span>
+          <span>↵ Open</span>
+          <span>⌘↩ Reveal in Finder</span>
+          <span>⌥→ Filter</span>
         </div>
       </div>
+    </div>
+
+    <div class="tag-ctx-menu" id="tag-ctx-menu">
+      <button class="tag-ctx-item" id="tag-ctx-rename" type="button">Rename tag</button>
+      <button class="tag-ctx-item" id="tag-ctx-color" type="button">Change color</button>
+      <button class="tag-ctx-item danger" id="tag-ctx-delete" type="button">Delete tag</button>
+    </div>
+    <div class="tag-ctx-menu" id="tag-color-popover" style="border-radius:999px;min-width:0;">
+      <div class="tag-color-palette" id="tag-color-popover-swatches" style="padding:4px 6px;"></div>
     </div>
 
     <header>
       <div class="header-inner">
         <div class="logo">
-          <div class="logo-mark">
-            <svg width="16" height="16" viewBox="0 0 100 100" fill="none">
-              <g transform="translate(0.5,1)">
-                <path d="M62 27V23c0-4.5-3.5-8-8-8H33c-3 0-5.5 1.2-7.5 3.2l-7.3 7.3c-2 2-3.2 4.5-3.2 7.5v42c0 4.5 3.5 8 8 8h31c4.5 0 8-3.5 8-8v-3" stroke="white" stroke-width="6.1" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M31 15.5V25c0 3.5-2.5 6-6 6h-9.5" stroke="white" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round"/>
-                <line x1="25" y1="44" x2="36" y2="44" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
-                <line x1="25" y1="54" x2="36" y2="54" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
-                <line x1="25" y1="64" x2="33" y2="64" stroke="white" stroke-width="5.8" stroke-linecap="round"/>
-                <circle cx="60" cy="50" r="14.5" stroke="white" stroke-width="6.1"/>
-                <line x1="72.5" y1="62.5" x2="83" y2="73" stroke="white" stroke-width="8.6" stroke-linecap="round"/>
-              </g>
+          <div class="logo-mark" id="wave-mark">
+            <svg class="wave-mark" width="18" height="18" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
             </svg>
           </div>
           <h1>DocFinder</h1>
         </div>
-        <nav class="tabs" role="tablist">
-          <button class="tab active" data-tab="search" role="tab" aria-selected="true">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-            Search
-          </button>
-          <button class="tab" data-tab="index" role="tab" aria-selected="false">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 2h5l2 2h5v10H2V2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 7v5M6 10l2 2 2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            Index
-          </button>
-          <button class="tab" data-tab="documents" role="tab" aria-selected="false">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            Library
-          </button>
-          <button class="tab" data-tab="settings" role="tab" aria-selected="false">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            Settings
-          </button>
-        </nav>
       </div>
     </header>
 
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Navigation">
+        <div class="brand">
+          <span class="brand-icon">
+            <svg class="wave-mark" width="17" height="17" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+              <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+            </svg>
+          </span>
+          DocFinder
+        </div>
+        <button class="btn btn-primary sidebar-new-chat" id="sidebar-new-chat" type="button">
+          <span>＋ New chat</span>
+        </button>
+        <button class="tab active" data-tab="ask" role="tab" aria-selected="true">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l2-5.4a8.4 8.4 0 1 1 16-4.1Z" stroke="currentColor" stroke-width="1.4" transform="scale(0.7) translate(1,1)"/></svg>
+          <span class="tab-label">Ask</span>
+        </button>
+        <button class="tab" data-tab="search" role="tab" aria-selected="false">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span class="tab-label">Search</span>
+        </button>
+        <button class="tab" data-tab="documents" role="tab" aria-selected="false">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span class="tab-label">Library</span>
+        </button>
+
+        <div class="sidebar-label">Tags <button id="sidebar-new-collection" aria-label="New tag">＋</button></div>
+        <div id="sidebar-collections"></div>
+
+        <div class="sidebar-bottom">
+          <div class="sync-card" id="sync-status">
+            <div class="sync-title"><span class="dot"></span><span id="sync-status-text">Index up to date</span></div>
+            <div class="sync-sub" id="sync-sub">0 documents</div>
+          </div>
+          <button class="tab" data-tab="settings" role="tab" aria-selected="false">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.4"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.05 3.05l1.41 1.41M11.54 11.54l1.41 1.41M3.05 12.95l1.41-1.41M11.54 4.46l1.41-1.41" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+            <span class="tab-label">Settings</span>
+          </button>
+        </div>
+      </aside>
+
     <main>
-      <!-- ── Search ───────────────────────────────────────────────────────── -->
-      <div id="search-section" class="section active" role="tabpanel">
-        <div class="hero">
-          <h2 class="hero-title">Find anything, instantly</h2>
-          <p class="hero-sub">Semantic search across all your indexed documents</p>
-          <form id="search-form">
-            <div class="search-wrap">
-              <span class="search-icon">
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none"><circle cx="9" cy="9" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M14 14L18 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-              </span>
-              <input
-                id="query"
-                type="text"
-                class="search-input"
-                placeholder="Search your documents..."
-                autocomplete="off"
-                spellcheck="false"
-                required
-              />
-              <button type="submit" class="btn btn-primary search-btn">Search</button>
-            </div>
-          </form>
-          <div class="search-filters" id="search-filters-box">
-            <div class="search-filters-header">
-              <span class="search-filters-title">Folder filters</span>
-              <div class="search-filters-actions">
-                <button type="button" class="btn btn-secondary btn-sm" id="search-folders-all">All</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="search-folders-none">None</button>
-              </div>
-            </div>
-            <div class="search-filters-list" id="search-folders-list">
-              <div style="font-size:0.78rem;color:var(--text-2);">Loading indexed folders...</div>
+      <!-- ── Ask your library ─────────────────────────────────────────────── -->
+      <div id="ask-section" class="section active" role="tabpanel">
+        <header class="main-head">
+          <div><h1>Ask your library</h1></div>
+          <div class="head-actions">
+            <span class="head-chip"><span class="dot"></span><span id="ask-model-chip">Local model</span></span>
+            <button class="btn btn-secondary btn-sm" id="ask-new-btn" type="button">New chat</button>
+          </div>
+        </header>
+        <div class="ask-wrap">
+          <div class="ask-log" id="ask-log" aria-live="polite">
+            <div class="ask-empty" id="ask-empty">
+              <p class="ask-empty-title">Ask a question about your documents</p>
+              <p class="ask-empty-sub">DocFinder retrieves the most relevant passages from your library and answers with cited sources.</p>
             </div>
           </div>
+          <form class="ask-composer" id="ask-form">
+            <input id="ask-input" type="text" placeholder="Ask a question across your library…" autocomplete="off" />
+            <button type="submit" class="btn btn-primary" id="ask-btn">Ask</button>
+          </form>
+          <div class="ask-trace" id="ask-trace"></div>
         </div>
+      </div>
+
+      <!-- ── Search ───────────────────────────────────────────────────────── -->
+      <div id="search-section" class="section" role="tabpanel">
+        <header class="main-head">
+          <div><h1>Search your library</h1></div>
+        </header>
+        <form id="search-form">
+          <div class="searchbar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+            <input id="query" type="text" placeholder="Search your documents…" autocomplete="off" spellcheck="false" required />
+            <span class="setting-sub">⌘K</span>
+            <button type="submit" class="btn btn-primary">Search</button>
+          </div>
+        </form>
+        <div class="filters-row">
+          <button type="button" class="chip active" data-search-filter="all">All</button>
+          <button type="button" class="chip" data-search-filter="favorite">★ Favorites</button>
+          <button type="button" class="chip" data-search-filter="notes">With notes</button>
+          <span id="search-collection-chips"></span>
+          <button type="button" class="chip" id="search-folders-toggle">Folders ▾</button>
+          <span class="setting-sub" id="search-count" style="margin-left:auto"></span>
+        </div>
+        <div class="search-filters" id="search-filters-box" style="display:none;">
+          <div class="search-filters-header">
+            <span class="search-filters-title">Indexed folders</span>
+            <div class="search-filters-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="search-folders-all">All</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="search-folders-none">None</button>
+            </div>
+          </div>
+          <div class="search-filters-list" id="search-folders-list">
+            <div class="setting-sub">Loading folders…</div>
+          </div>
+        </div>
+        <div class="results-head"><span class="setting-label">Results</span><span class="setting-sub">sorted by relevance</span></div>
         <div id="results-meta" class="results-meta" style="display:none;"></div>
         <ul id="results" class="results-list" aria-live="polite"></ul>
       </div>
 
-      <!-- ── Index ────────────────────────────────────────────────────────── -->
-      <div id="index-section" class="section" role="tabpanel">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2 2h5l2 2h5v10H2V2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 7v5M6 10l2 2 2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Index Documents
-            </h2>
-          </div>
-          <form id="index-form" class="form-row">
-            <input
-              id="index-path"
-              type="text"
-              class="form-input"
-              placeholder="Select a folder with Browse, drag & drop, or type a path..."
-              required
-            />
-            <button type="button" id="browse-btn" class="btn btn-secondary" style="display:none;" title="Open folder picker">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 4h5l1.5 1.5H14V13H2V4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-              Browse
-            </button>
-            <button type="submit" id="index-btn" class="btn btn-primary">
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 3v8M5 8l3 3 3-3" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 13h12" stroke="white" stroke-width="1.6" stroke-linecap="round"/></svg>
-              Index
-            </button>
-          </form>
-          <label class="checkbox-row" id="privacy-row" title="Indexed files never leave this machine: requires a local embedding model and blocks remote Ollama LLMs for AI chat on these documents">
-            <input type="checkbox" id="index-privacy" />
-            <span>100% privacy &mdash; keep these files on this machine only</span>
-          </label>
-          <div id="privacy-note" style="display:none; font-size:0.78rem; color:var(--warning); margin-top:0.3rem;">
-            100% privacy needs a local embedding model &mdash; switch it in Settings &rarr; Models &amp; Ollama.
-          </div>
-          <div id="folder-preview" class="folder-preview" style="display:none;"></div>
-          <div id="index-status" style="margin-top: 0.85rem;"></div>
-        </div>
-
-        <div class="card">
-          <h2 class="card-title" style="margin-bottom: 0.6rem;">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v4l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-            Tips
-          </h2>
-          <ul class="tips-list">
-            <li>Use absolute paths - e.g. <code>/Users/name/Documents</code></li>
-            <li>Index entire folders: all Documents are discovered recursively</li>
-            <li>Use the <strong>Browse</strong> button to open a native folder picker</li>
-            <li>Unchanged files are skipped</li>
-          </ul>
-        </div>
-      </div>
-
-      <!-- ── Documents ────────────────────────────────────────────────────── -->
+      <!-- ── Library (indexing + documents) ─────────────────────────────── -->
       <div id="documents-section" class="section" role="tabpanel">
-        <div class="card">
-          <div class="card-header">
-            <h2 class="card-title">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v10H2V3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-              Indexed Library
-            </h2>
-            <div style="display:flex; gap: 0.4rem;">
-              <button id="cleanup-btn" class="btn btn-secondary btn-sm" title="Remove from the index every document whose file no longer exists on disk">
-                <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 8h10M6 5l-3 3 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                Clean up
-              </button>
-              <button id="refresh-docs-btn" class="btn btn-secondary btn-sm" title="Reload the document list from the index">
-                <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M13 8A5 5 0 1 1 8 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M8 1l3 2-3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                Refresh
-              </button>
-            </div>
-          </div>
-
-          <p style="font-size:0.78rem; color:var(--text-2); margin:0 0 0.6rem;">
-            <strong>Clean up</strong> removes documents whose files were deleted or moved on disk;
-            <strong>Refresh</strong> simply reloads this list from the index. Use the filter to show
-            only documents marked with the shield.
-          </p>
-
-          <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.8rem;">
-            <label for="docs-privacy-filter" style="font-size:0.82rem; color:var(--text-2);">Filter</label>
-            <select id="docs-privacy-filter" class="form-input" style="flex:0 0 auto; min-width:0; width:auto; padding:0.35rem 0.6rem; font-size:0.82rem;">
-              <option value="all" selected>All documents</option>
-              <option value="private">100% privacy only</option>
-              <option value="normal">Without 100% privacy</option>
-            </select>
-          </div>
-
-          <div id="stats-container" class="stats-grid"></div>
-
-          <div id="bulk-actions" class="select-all-bar" style="display:none;">
-            <label class="checkbox-row">
-              <input type="checkbox" id="select-all-checkbox" />
-              <span>Select all</span>
-            </label>
-            <button id="delete-selected-btn" class="btn btn-danger btn-sm" disabled>
-              <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2h4v2M13 4l-1 10H4L3 4" stroke="white" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              Delete (<span id="selected-count">0</span>)
+        <header class="main-head">
+          <div><h1>Library</h1><p id="library-subtitle">0 documents · 0 tags</p></div>
+          <div class="head-actions">
+            <button id="cleanup-btn" class="btn btn-secondary btn-sm" data-tip="Removes documents whose files no longer exist on disk.">
+              Clean up
             </button>
+            <button id="new-collection-btn" class="btn btn-secondary btn-sm" type="button">＋ Tag</button>
+            <button id="open-index-modal-btn" class="btn btn-primary btn-sm" type="button">＋ Index folder</button>
           </div>
+        </header>
 
-          <div id="documents-container"></div>
+        <div class="filters-row">
+          <button type="button" class="chip active" data-lib-filter="all">All <span id="count-all"></span></button>
+          <button type="button" class="chip" data-lib-filter="favorite">★ Favorites <span id="count-fav"></span></button>
+          <span id="lib-collection-chips"></span>
+          <button type="button" class="chip" data-lib-filter="notes">With notes <span id="count-notes"></span></button>
         </div>
+        <select id="docs-privacy-filter" style="display:none;">
+          <option value="all" selected>All</option>
+          <option value="private">100% privacy only</option>
+          <option value="normal">Without 100% privacy</option>
+        </select>
+
+        <div id="bulk-actions" class="select-all-bar" style="display:none;">
+          <label class="checkbox-row"><input type="checkbox" id="select-all-checkbox" /><span>All</span></label>
+          <span class="setting-sub"><span id="selected-count">0</span> selected</span>
+          <button id="assign-collection-btn" class="btn btn-secondary btn-sm" type="button">Add to tag</button>
+          <button id="favorite-selected-btn" class="btn btn-secondary btn-sm" type="button">★ Favorite</button>
+          <button id="delete-selected-btn" class="btn btn-danger btn-sm" disabled>Delete</button>
+        </div>
+
+        <div id="documents-container"></div>
       </div>
 
       <!-- ── Settings ─────────────────────────────────────────────────────── -->
       <div id="settings-section" class="section" role="tabpanel">
+        <div class="card" id="appearance-card">
+          <div class="card-header"><h2 class="card-title">Appearance</h2></div>
+          <p class="setting-sub">The brand follows the theme; the app icon stays fixed.</p>
+          <div class="setting-row">
+            <span class="setting-label">Theme</span>
+            <span class="seg" id="theme-seg">
+              <button type="button" data-theme-choice="system">System</button>
+              <button type="button" data-theme-choice="light">Light</button>
+              <button type="button" data-theme-choice="dark">Dark</button>
+            </span>
+          </div>
+        </div>
 
         <!-- ── Updates ───────────────────────────────────────────────────── -->
         <div class="card">
@@ -1689,12 +2522,12 @@
           </div>
         </div>
 
-        <!-- ── Models & Ollama ─────────────────────────────────────────── -->
+        <!-- ── Models & Local Server ────────────────────────────────────── -->
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">
               <svg width="15" height="15" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-              Models & Ollama
+              Models &amp; Local Server
             </h2>
           </div>
 
@@ -1739,22 +2572,16 @@
 
           <div class="setting-row">
             <div class="setting-info">
-              <span class="setting-label">Ollama server URL</span>
-              <span class="setting-sub">Default local instance: http://127.0.0.1:11434</span>
+              <span class="setting-label">Local server URL</span>
+              <span class="setting-sub">OpenAI-compatible: Ollama :11434, LM Studio :1234, llama.cpp :8080</span>
             </div>
-            <input id="ollama-url" type="text" class="form-input" style="width:260px;" placeholder="http://127.0.0.1:11434" autocomplete="off" spellcheck="false" />
+            <input id="ollama-url" type="text" class="form-input" style="width:260px;" placeholder="http://127.0.0.1:1234" autocomplete="off" spellcheck="false" />
           </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-label">API key</span>
-              <span class="setting-sub">Optional, for remote Ollama providers</span>
-            </div>
-            <input id="ollama-api-key" type="password" class="form-input" style="width:260px;" placeholder="None" autocomplete="off" />
+          <div style="display:flex; gap:0.4rem; margin-top:0.4rem;">
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-url="http://127.0.0.1:11434">Ollama</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-url="http://127.0.0.1:1234">LM Studio</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-preset-url="http://127.0.0.1:8080">llama.cpp</button>
           </div>
-          <label style="display:block; margin:0.4rem 0 0 0; font-size:0.78rem; color:var(--text-2);">
-            <input id="clear-ollama-api-key" type="checkbox" /> Clear saved API key
-          </label>
 
           <div style="display:flex; gap:0.5rem; align-items:center; margin-top:0.5rem;">
             <button id="ollama-test-btn" class="btn btn-secondary btn-sm">Test connection</button>
@@ -1769,7 +2596,7 @@
               </div>
               <select id="embedding-backend-select" class="form-input" style="width:200px;">
                 <option value="local">Local (built-in)</option>
-                <option value="ollama">Ollama</option>
+                <option value="ollama">Ollama (embeddings)</option>
               </select>
             </div>
 
@@ -1792,13 +2619,13 @@
               </div>
               <select id="llm-backend-select" class="form-input" style="width:200px;">
                 <option value="local">Local (GGUF)</option>
-                <option value="ollama">Ollama</option>
+                <option value="server">Local server (OpenAI-compatible)</option>
               </select>
             </div>
 
             <div class="setting-row" id="llm-model-row" style="display:none;">
               <div class="setting-info">
-                <span class="setting-label">Ollama chat model</span>
+                <span class="setting-label">Server chat model</span>
               </div>
               <select id="llm-model-select" class="form-input" style="width:260px;"></select>
             </div>
@@ -1835,6 +2662,63 @@
       </div>
     </main>
 
+    <div id="preview-drawer" role="dialog" aria-label="Document preview" aria-hidden="true">
+      <div id="preview-resizer" class="preview-resizer" role="separator"
+           aria-orientation="vertical" aria-label="Resize preview" tabindex="0"></div>
+      <div class="preview-head">
+        <span id="preview-title">Preview</span>
+        <button class="btn btn-secondary btn-sm" id="preview-close" type="button">×</button>
+      </div>
+      <div class="preview-body" id="preview-body"></div>
+      <div class="preview-foot">
+        <button class="btn btn-secondary btn-sm" id="preview-open-file" type="button">Open file</button>
+        <button class="btn btn-secondary btn-sm" id="preview-reveal" type="button">In Finder</button>
+      </div>
+    </div>
+
+    </div><!-- /app-shell -->
+
+    <!-- ── Index folder modal ──────────────────────────────────────────────── -->
+    <div id="index-folder-modal" class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <h3 class="modal-title" style="margin:0;">Index folder</h3>
+          <button type="button" class="preview-close" id="close-index-modal-btn">×</button>
+        </div>
+        <p class="modal-text">
+          Type or paste an absolute folder path, drag &amp; drop it here, or choose it from Finder.
+        </p>
+        <form id="index-form">
+          <div class="form-row">
+            <input id="index-path" type="text" class="form-input" placeholder="/Users/name/Documents/Folder…" required />
+            <button type="button" id="browse-btn" class="btn btn-secondary" title="Choose folder from Finder">Browse…</button>
+          </div>
+          <label class="checkbox-row" id="privacy-row" style="margin-top:12px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:9px;align-items:flex-start;">
+            <input type="checkbox" id="index-privacy" style="margin-top:3px;" />
+            <span>
+              <strong style="display:block;color:var(--text-0);">100% Local (Full privacy)</strong>
+              <span style="font-size:11.5px;color:var(--text-2);">Indexed files never leave this Mac: requires a local embedding model and blocks remote LLMs.</span>
+            </span>
+          </label>
+          <div id="privacy-note" style="display:none; font-size:0.78rem; color:var(--warning); margin-top:0.4rem;">
+            100% Local requires a local embedding model &mdash; switch it in Settings &rarr; Models &amp; Local Server.
+          </div>
+          <div id="folder-preview" class="folder-preview" style="display:none;"></div>
+          <div id="index-status" style="margin-top:0.5rem;"></div>
+          <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+            <span style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" id="watch-btn" class="btn btn-secondary btn-sm" data-tip="Keeps this folder in sync: new, changed or deleted files are updated automatically.">Watch</button>
+              <button type="button" id="reprocess-btn" class="btn btn-secondary btn-sm" data-tip="Re-reads scanned PDFs with OCR so you can search the text inside images." hidden>OCR scans</button>
+            </span>
+            <span style="display:flex;gap:8px;">
+              <button type="button" class="btn btn-secondary" id="cancel-index-modal-btn">Close</button>
+              <button type="submit" id="index-btn" class="btn btn-primary">Start indexing</button>
+            </span>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- ── Hotkey capture modal ─────────────────────────────────────────────── -->
     <div id="hotkey-modal" class="modal-overlay" role="dialog" aria-modal="true">
       <div class="modal">
@@ -1857,6 +2741,19 @@
           <button class="btn btn-secondary" id="cancel-delete">Cancel</button>
           <button class="btn btn-danger" id="confirm-delete">Delete</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ── Tag picker modal ─────────────────────────────────────────────────── -->
+    <div id="tag-picker-modal" class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal" style="max-width:340px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <h3 class="modal-title" style="margin:0;">Tags</h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="close-tag-picker">×</button>
+        </div>
+        <div id="tag-picker-list" style="display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto;"></div>
+        <button type="button" id="tag-picker-new" class="btn btn-secondary btn-sm" style="margin-top:10px;width:100%;">＋ New tag…</button>
+        <div id="tag-picker-new-editor" style="margin-top:8px;"></div>
       </div>
     </div>
 
@@ -1915,6 +2812,8 @@
         .then(d => {
           systemInfo = d;
           renderRuntimeInfo();
+          const ocrBtn = document.getElementById('reprocess-btn');
+          if (ocrBtn) ocrBtn.hidden = !d.ocr_installed;
         })
         .catch(() => {});
 
@@ -2077,44 +2976,82 @@
         return '';
       }
 
+      function badgeClass(path) {
+        const ext = (String(path).split('.').pop() || '').toLowerCase();
+        if (ext === 'pdf') return 'pdf';
+        if (['doc', 'docx', 'odt', 'rtf', 'pages'].includes(ext)) return 'doc';
+        if (['m4a', 'mp3', 'wav', 'flac', 'ogg', 'mp4', 'mov', 'mkv'].includes(ext)) return 'audio';
+        if (['eml', 'mbox', 'msg'].includes(ext)) return 'mail';
+        if (['md', 'txt', 'csv', 'xlsx', 'html', 'epub'].includes(ext)) return 'md';
+        return 'doc';
+      }
+
       function renderResult(r) {
         const li = document.createElement('li');
-        li.className = 'result-card';
-        const safePath = r.path.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        li.className = 'result-row';
         const title = r.title || r.path.split('/').pop();
-        const pct   = Math.round(r.score * 100);
-        const meta  = r.metadata || {};
-        const locBadge = formatLocationBadge(meta);
-        const lineArg  = meta.line_start ? Number(meta.line_start) : 'null';
-        const pageArg  = meta.page ? Number(meta.page) : 'null';
-        const secArg   = meta.start_sec !== undefined ? Number(meta.start_sec) : 'null';
-        const openLabel = meta.timestamp
-          ? `Open at ${escHtml(meta.timestamp)}`
-          : (meta.line_start ? `Open at line ${meta.line_start}` : (meta.page && meta.page > 1 ? `Open (p. ${meta.page})` : 'Open'));
+        const meta = r.metadata || {};
+        const ext = (r.path.split('.').pop() || 'FILE').toUpperCase();
+        const pct = Math.round((r.score || 0) * 100);
+        const note = r.kind === 'note';
+        const pageArg = meta.page ? Number(meta.page) : null;
+        const lineArg = meta.line_start ? Number(meta.line_start) : null;
+        const secArg = meta.start_sec !== undefined ? Number(meta.start_sec) : null;
+        const where = [meta.page ? `page ${meta.page}` : '',
+                       meta.line_start ? `lines ${meta.line_start}+` : '',
+                       meta.timestamp ? meta.timestamp : '',
+                       meta.start_sec !== undefined ? `⏱ ${Math.floor(meta.start_sec / 60)}:${String(Math.floor(meta.start_sec % 60)).padStart(2, '0')}` : '']
+                      .filter(Boolean).join(' · ');
         li.innerHTML = `
-          <div class="result-header">
-            <h3 class="result-title">${escHtml(title)}</h3>
-            <div style="display:flex;align-items:center;gap:0.45rem;">
-              ${locBadge ? `<span style="font-size:0.72rem;padding:0.12rem 0.45rem;border-radius:999px;background:rgba(129,140,248,0.12);color:var(--accent-light);font-weight:500;">${locBadge}</span>` : ''}
-              <span class="result-score">${pct}%</span>
+          <span class="file-badge ${note ? '' : badgeClass(r.path)}">${note ? 'NOTE' : escHtml(ext)}</span>
+          <div class="res-body">
+            <div class="res-top">
+              <span class="res-title">${escHtml(title)}</span>
+              <span class="res-score">${note ? 'note' : pct + '%'}</span>
             </div>
-          </div>
-          <div class="result-path">${escHtml(r.path)}</div>
-          <div class="result-snippet">${escHtml(r.text || '(no snippet available)')}</div>
-          <div class="result-actions">
-            <button class="btn btn-primary btn-sm" onclick="openDocument('${safePath}', { page: ${pageArg}, line: ${lineArg}, start_sec: ${secArg} })">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 4h8l2 2v8H2V4z" stroke="white" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 2h4v4" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 7l5-5" stroke="white" stroke-width="1.4" stroke-linecap="round"/></svg>
-              ${openLabel}
-            </button>
-            <button class="btn btn-accent btn-sm chat-btn" data-path="${escHtml(r.path)}" data-chunk="${r.chunk_index}" data-title="${escHtml(title)}" style="display:${ragEnabled ? 'inline-flex' : 'none'}">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3h12v8H5l-3 3V3z" stroke="white" stroke-width="1.5" stroke-linejoin="round"/><path d="M5 6h6M5 8.5h4" stroke="white" stroke-width="1.3" stroke-linecap="round"/></svg>
-              Chat
-            </button>
-            <button class="btn btn-ghost btn-sm" onclick="openDocument('${safePath}', { reveal: true })" title="Reveal in Finder / Explorer">
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M1.5 3.5h4.5l1.5 1.5h7v7.5h-13v-9z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
-              Show in Folder
-            </button>
+            <div class="res-meta">${escHtml(where)}</div>
+            <div class="res-snip">${escHtml(r.text || '')}</div>
+            <div class="res-actions">
+              <button type="button" data-act="preview">Open preview</button>
+              <button type="button" data-act="open">Open file</button>
+              <button type="button" data-act="reveal">In Finder</button>
+              <button type="button" data-act="note">＋ Note</button>
+              <button type="button" data-act="chat" class="ask-doc-link">
+                <svg class="wave-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                  <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/>
+                  <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round"/>
+                  <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/>
+                </svg>
+                Ask
+              </button>
+            </div>
           </div>`;
+        const preview = li.querySelector('[data-act="preview"]');
+        if (preview) preview.addEventListener('click', () => {
+          if (r.document_id != null) {
+            openPreview(r.document_id, r.chunk_index ?? 0, {
+              title, path: r.path, kind: r.kind, snippet: r.text,
+              document_id: r.document_id, chunk_index: r.chunk_index
+            });
+          }
+        });
+        const open = li.querySelector('[data-act="open"]');
+        if (open) open.addEventListener('click', () =>
+          openDocument(r.path, { page: pageArg, line: lineArg, start_sec: secArg }));
+        li.querySelector('[data-act="reveal"]')?.addEventListener('click', () =>
+          openDocument(r.path, { reveal: true }));
+        li.querySelector('[data-act="note"]')?.addEventListener('click', () => {
+          if (r.document_id != null) openNotesOnly(r.document_id, title);
+        });
+        const chat = li.querySelector('[data-act="chat"]');
+        if (chat) {
+          chat.classList.add('chat-btn');
+          chat.dataset.path = r.path;
+          chat.dataset.chunk = r.chunk_index;
+          chat.dataset.title = title;
+          chat.style.display = ragEnabled ? 'inline-flex' : 'none';
+          chat.addEventListener('click', () => openChat(r.path, r.chunk_index, title));
+        }
         return li;
       }
 
@@ -2141,7 +3078,13 @@
           const res = await fetch(`${apiBase}/search`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query, folders }),
+            body: JSON.stringify({
+              query,
+              folders,
+              collection_ids: searchFilter.collectionId ? [searchFilter.collectionId] : [],
+              favorite: searchFilter.favorite || undefined,
+              include_notes: searchFilter.notes || false,
+            }),
           });
           if (!res.ok) throw new Error((await res.json()).detail || 'Search failed');
           const data = await res.json();
@@ -2483,7 +3426,6 @@
 
       // ── Documents management ─────────────────────────────────────────────
       const docsContainer   = document.getElementById('documents-container');
-      const statsContainer  = document.getElementById('stats-container');
       const bulkActions     = document.getElementById('bulk-actions');
       const selectAllCb     = document.getElementById('select-all-checkbox');
       const deleteSelectedBtn = document.getElementById('delete-selected-btn');
@@ -2501,19 +3443,7 @@
 
           cachedDocuments = data.documents;
 
-          statsContainer.innerHTML = `
-            <div class="stat-card">
-              <div class="stat-value">${data.stats.document_count}</div>
-              <div class="stat-label">Documents</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">${data.stats.chunk_count.toLocaleString()}</div>
-              <div class="stat-label">Chunks</div>
-            </div>
-            <div class="stat-card">
-              <div class="stat-value">${formatSize(data.stats.total_size_bytes)}</div>
-              <div class="stat-label">Total size</div>
-            </div>`;
+          
 
           renderDocuments();
         } catch (err) {
@@ -2537,108 +3467,140 @@
 
       function renderDocuments() {
         const mode = docsPrivacyFilter.value;
-        const documents = sortDocuments(cachedDocuments.filter(doc =>
-          mode === 'all' || (mode === 'private' ? doc.privacy : !doc.privacy)));
+        let documents = cachedDocuments.filter(doc =>
+          mode === 'all' || (mode === 'private' ? doc.privacy : !doc.privacy));
+
+        if (libFilter.kind === 'favorite') documents = documents.filter(d => d.favorite);
+        if (libFilter.kind === 'notes') documents = documents.filter(d => (d.note_count || 0) > 0);
+        if (libFilter.kind === 'collection') {
+          documents = documents.filter(d =>
+            (d.collections || []).some(c => c.id === libFilter.collectionId));
+        }
+        documents = sortDocuments(documents);
+        updateLibraryCounts();
 
         if (!cachedDocuments.length) {
           bulkActions.style.display = 'none';
           docsContainer.innerHTML = `
             <div class="empty-state">
-              <div class="icon">\ud83d\udced</div>
+              <div class="icon">📄</div>
               <p>No indexed documents yet</p>
-              <p style="font-size:0.8rem; margin-top:0.3rem; color:var(--text-3);">Switch to the <strong>Index</strong> tab to add your PDFs.</p>
+              <p class="setting-sub" style="margin-top:3px;">Click <strong>Index folder</strong> to add your documents.</p>
             </div>`;
           return;
         }
-
         if (!documents.length) {
           bulkActions.style.display = 'none';
           docsContainer.innerHTML = `
             <div class="empty-state">
-              <div class="icon">\ud83d\uded1</div>
               <p>No documents match this filter</p>
             </div>`;
           return;
         }
 
-        bulkActions.style.display = 'flex';
+        bulkActions.style.display = selectedDocIds.size > 0 ? 'flex' : 'none';
         selectedDocIds.clear();
         updateSelectedCount();
 
-        const caret = (d, cls) =>
-          `<span class="sort-arrow ${cls}"><svg width="9" height="9" viewBox="0 0 16 16" fill="currentColor"><path d="${d}"/></svg></span>`;
-        const arrowUp   = caret('M8 3l5 6H3z', '');
-        const arrowDown = caret('M8 13L3 7h10z', '');
-        const arrowIdle = arrowDown.replace('"sort-arrow "', '"sort-arrow sort-arrow-idle"');
-        const ariaFor = key => docSort.key === key ? (docSort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
-        const th = (key, label) => {
-          const active = docSort.key === key;
-          const html = active ? (docSort.dir === 'asc' ? arrowUp : arrowDown) : arrowIdle;
-          return `<th class="sort-th" data-sort-key="${key}" aria-sort="${ariaFor(key)}" title="Sort by ${label}">${label}${html}</th>`;
+        const extOf = p => (p.split('.').pop() || 'FILE').toUpperCase();
+        const rowHtml = doc => {
+          const cols = doc.collections || [];
+          const collName = cols.length ? cols[0].name : '—';
+          const more = cols.length > 1 ? ` +${cols.length - 1}` : '';
+          const noteBadge = doc.note_count
+            ? `<span class="note-count">${doc.note_count} ${doc.note_count === 1 ? 'note' : 'notes'}</span>` : '';
+          const shield = doc.privacy ? ' 🛡' : '';
+          return `
+            <tr data-id="${doc.id}">
+              <td><input type="checkbox" class="doc-checkbox" data-id="${doc.id}" /></td>
+              <td>
+                <div class="doc-title">
+                  <button class="star-btn ${doc.favorite ? 'on' : ''}" data-fav="${doc.id}" title="Favorite">★</button>
+                  ${escHtml(doc.title || '—')}${shield}${noteBadge}
+                </div>
+              </td>
+              <td>
+                <span class="coll-chip" data-doc="${doc.id}">
+                  <span class="swatch" style="background:${escHtml(cols.length ? colorFor(cols[0].id) : '#9aa0b4')}"></span>${escHtml(collName)}${more} ▾
+                </span>
+              </td>
+              <td>${escHtml(extOf(doc.path))}</td>
+              <td>${formatDate(doc.updated_at)}</td>
+              <td style="white-space:nowrap">
+                <button class="btn btn-ghost btn-sm open-doc-btn" data-path="${escHtml(doc.path)}" title="Open file">↗</button>
+                <button class="btn btn-ghost btn-sm delete-doc-btn" data-id="${doc.id}" data-title="${escHtml(doc.title || doc.path)}" title="Remove from index">🗑</button>
+              </td>
+            </tr>`;
         };
 
         docsContainer.innerHTML = `
-          <div style="overflow-x:auto; border-radius: var(--radius-sm); border: 1px solid var(--border);">
+          <div style="overflow-x:auto">
             <table class="documents-table">
-              <thead>
-                <tr>
-                  <th style="width:32px;"></th>
-                  ${th('title', 'Title')}
-                  <th>Path</th>
-                  ${th('size', 'Size')}
-                  ${th('chunk_count', 'Chunks')}
-                  ${th('updated_at', 'Indexed')}
-                  <th style="width:80px;">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${documents.map(doc => `
-                  <tr data-id="${doc.id}">
-                    <td><input type="checkbox" class="doc-checkbox" data-id="${doc.id}" /></td>
-                    <td class="doc-title">${escHtml(doc.title || '\u2014')}${doc.privacy ? ' <svg width="12" height="12" viewBox="0 0 16 16" fill="none" style="vertical-align:-1px;color:var(--success)" title="100% privacy"><path d="M8 1.5l5 2v3.5c0 3.6-2.1 6.3-5 7.5-2.9-1.2-5-3.9-5-7.5V3.5l5-2z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>' : ''}</td>
-                    <td class="doc-path" title="${escHtml(doc.path)}">${escHtml(doc.path)}</td>
-                    <td class="doc-meta">${formatSize(doc.size)}</td>
-                    <td class="doc-meta">${doc.chunk_count}</td>
-                    <td class="doc-meta">${formatDate(doc.updated_at)}</td>
-                    <td style="white-space:nowrap;">
-                      <button class="btn btn-ghost btn-sm open-doc-btn" data-path="${escHtml(doc.path)}" title="Open file">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 4h8l2 2v8H2V4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M10 2h4v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 7l5-5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
-                      </button>
-                      <button class="btn btn-ghost btn-sm delete-doc-btn" data-id="${doc.id}" data-title="${escHtml(doc.title || doc.path)}" title="Remove from index">
-                        <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V2h4v2M13 4l-1 10H4L3 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                      </button>
-                    </td>
-                  </tr>`).join('')}
-              </tbody>
+              <thead><tr>
+                <th style="width:26px;"></th><th>Name</th><th>Tag</th>
+                <th>Type</th><th>Updated</th><th style="width:64px;"></th>
+              </tr></thead>
+              <tbody>${documents.map(rowHtml).join('')}</tbody>
             </table>
           </div>`;
 
-        document.querySelectorAll('.doc-checkbox').forEach(cb => {
-          cb.addEventListener('change', e => {
-            const id = parseInt(e.target.dataset.id);
-            e.target.checked ? selectedDocIds.add(id) : selectedDocIds.delete(id);
+        docsContainer.querySelectorAll('.doc-checkbox').forEach(cb => {
+          cb.addEventListener('change', () => {
+            const id = String(cb.dataset.id);
+            if (cb.checked) selectedDocIds.add(id); else selectedDocIds.delete(id);
+            cb.closest('tr').classList.toggle('selected', cb.checked);
             updateSelectedCount();
           });
         });
-
-        document.querySelectorAll('.delete-doc-btn').forEach(btn => {
-          btn.addEventListener('click', () => showDeleteModal([parseInt(btn.dataset.id)], btn.dataset.title));
+        docsContainer.querySelectorAll('tbody tr').forEach(tr => {
+          tr.addEventListener('click', event => {
+            if (event.target.closest('button, input, select, a, textarea')) return;
+            const doc = cachedDocuments.find(d => String(d.id) === tr.dataset.id);
+            if (doc) openNotesOnly(doc.id, doc.title || doc.path);
+          });
         });
-
-        document.querySelectorAll('.open-doc-btn').forEach(btn => {
+        docsContainer.querySelectorAll('[data-fav]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const id = Number(btn.dataset.fav);
+            const doc = cachedDocuments.find(d => d.id === id);
+            try {
+              await fetchJson(`/documents/${id}/favorite`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ favorite: !(doc && doc.favorite) }),
+              });
+              doc.favorite = !(doc && doc.favorite);
+              renderDocuments();
+            } catch (err) { showToast(err.message, 'error'); }
+          });
+        });
+        docsContainer.querySelectorAll('.open-doc-btn').forEach(btn => {
           btn.addEventListener('click', () => openDocument(btn.dataset.path));
+        });
+        docsContainer.querySelectorAll('.delete-doc-btn').forEach(btn => {
+          btn.addEventListener('click', () =>
+            showDeleteModal([Number(btn.dataset.id)], btn.dataset.title));
+        });
+        docsContainer.querySelectorAll('.coll-chip[data-doc]').forEach(chip => {
+          chip.addEventListener('click', event => {
+            event.stopPropagation();
+            openTagPicker(Number(chip.dataset.doc));
+          });
         });
       }
 
-      docsPrivacyFilter.addEventListener('change', renderDocuments);
-
-      docsContainer.addEventListener('click', e => {
-        const th = e.target.closest('.sort-th');
-        if (!th) return;
-        const key = th.dataset.sortKey;
-        docSort = { key, dir: docSort.key === key && docSort.dir === 'desc' ? 'asc' : 'desc' };
-        renderDocuments();
-      });
+      function updateLibraryCounts() {
+        const set = (id, value) => {
+          const el = document.getElementById(id);
+          if (el) el.textContent = value;
+        };
+        set('count-all', cachedDocuments.length);
+        set('count-fav', cachedDocuments.filter(d => d.favorite).length);
+        set('count-notes', cachedDocuments.filter(d => (d.note_count || 0) > 0).length);
+        set('sync-sub', `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'}`);
+        const libSub = document.getElementById('library-subtitle');
+        if (libSub) libSub.textContent = `${cachedDocuments.length} document${cachedDocuments.length === 1 ? '' : 's'} · ${collectionsCache.length} tag${collectionsCache.length === 1 ? '' : 's'}`;
+      }
 
       function updateSelectedCount() {
         selectedCount.textContent = selectedDocIds.size;
@@ -2725,8 +3687,6 @@
           if (data.removed_count > 0) loadDocuments();
         } catch (err) { showToast(err.message, 'error'); }
       });
-
-      document.getElementById('refresh-docs-btn').addEventListener('click', loadDocuments);
 
       // ── Settings ─────────────────────────────────────────────────────────
       const isMac = navigator.platform.toLowerCase().includes('mac') || navigator.userAgent.includes('Macintosh');
@@ -3193,8 +4153,6 @@
 
       // ── Models & Ollama settings ────────────────────────────────────────
       const ollamaUrlInput    = document.getElementById('ollama-url');
-      const ollamaApiKeyInput = document.getElementById('ollama-api-key');
-      const clearOllamaApiKey = document.getElementById('clear-ollama-api-key');
       const ollamaTestBtn     = document.getElementById('ollama-test-btn');
       const ollamaStatus      = document.getElementById('ollama-status');
       const ollamaModelsSection = document.getElementById('ollama-models-section');
@@ -3216,9 +4174,9 @@
       function updateOllamaRows() {
         const hasModels = ollamaModels.length > 0;
         const embOllama = embeddingBackendSelect.value === 'ollama';
-        const llmOllama = llmBackendSelect.value === 'ollama';
+        const llmServer = llmBackendSelect.value === 'server';
         embeddingModelRow.style.display = embOllama && hasModels ? '' : 'none';
-        llmModelRow.style.display = llmOllama && hasModels ? '' : 'none';
+        llmModelRow.style.display = llmServer && hasModels ? '' : 'none';
         const embChanged = embOllama !== (savedEmbeddingBackend === 'ollama')
           || (embOllama && embeddingModelSelect.value !== savedEmbeddingModel);
         embeddingReindexNote.style.display = embChanged ? '' : 'none';
@@ -3252,13 +4210,10 @@
           return;
         }
         try {
-          const res = await fetch(`${apiBase}/api/ollama/models`, {
+          const res = await fetch(`${apiBase}/api/server/models`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              url,
-              api_key: clearOllamaApiKey.checked ? '' : (ollamaApiKeyInput.value || null),
-            }),
+            body: JSON.stringify({ url }),
           });
           const data = await res.json();
           if (data.connected) {
@@ -3281,6 +4236,13 @@
         updateOllamaRows();
       });
 
+      document.querySelectorAll('[data-preset-url]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          ollamaUrlInput.value = btn.dataset.presetUrl;
+          ollamaTestBtn.click();
+        });
+      });
+
       embeddingBackendSelect.addEventListener('change', updateOllamaRows);
       embeddingModelSelect.addEventListener('change', updateOllamaRows);
       llmBackendSelect.addEventListener('change', updateOllamaRows);
@@ -3295,12 +4257,11 @@
         if (modalityAudioCb && modalityAudioCb.checked) selectedModalities.push('audio');
         const payload = {
           ollama_url: ollamaUrlInput.value.trim(),
-          ollama_api_key: clearOllamaApiKey.checked ? '' : (ollamaApiKeyInput.value || null),
           embedding_backend: embeddingBackendSelect.value,
           embedding_model: embOllama ? embeddingModelSelect.value : '',
           embedding_modalities: selectedModalities,
           llm_backend: llmBackendSelect.value,
-          llm_model: llmBackendSelect.value === 'ollama' ? llmModelSelect.value : '',
+          llm_model: llmBackendSelect.value === 'server' ? llmModelSelect.value : '',
         };
         const willReindex = ollamaReindexBanner.style.display !== 'none';
         try {
@@ -3311,10 +4272,6 @@
           });
           if (!res.ok) throw new Error((await res.json()).detail || 'Save failed');
           settings = await res.json();
-          ollamaApiKeyInput.value = '';
-          clearOllamaApiKey.checked = false;
-          ollamaApiKeyInput.placeholder = settings.has_ollama_api_key
-            ? 'Saved - blank keeps current key' : 'None';
           savedEmbeddingBackend = embeddingBackendSelect.value;
           savedEmbeddingModel = payload.embedding_model;
           settings.llm_model = payload.llm_model;
@@ -3375,11 +4332,8 @@
           const res = await fetch(`${apiBase}/settings`);
           settings = await res.json();
           ollamaUrlInput.value = settings.ollama_url || '';
-          ollamaApiKeyInput.value = '';
-          ollamaApiKeyInput.placeholder = settings.has_ollama_api_key
-            ? 'Saved - blank keeps current key' : 'None';
           embeddingBackendSelect.value = settings.embedding_backend === 'ollama' ? 'ollama' : 'local';
-          llmBackendSelect.value = settings.llm_backend === 'ollama' ? 'ollama' : 'local';
+          llmBackendSelect.value = ['server', 'ollama'].includes(settings.llm_backend) ? 'server' : 'local';
           savedEmbeddingBackend = embeddingBackendSelect.value;
           savedEmbeddingModel = settings.embedding_model || '';
           const activeMods = Array.isArray(settings.embedding_modalities) ? settings.embedding_modalities : ['text'];
@@ -3422,31 +4376,40 @@
       document.querySelector('[data-tab="settings"]').addEventListener('click', loadOllamaSettings);
        document.querySelector('[data-tab="settings"]').addEventListener('click', initUpdatesCard);
 
-      // ── Native folder picker (pywebview only) ────────────────────────────
-      // The Browse button is hidden by default and shown only when running
-      // inside the desktop app, where window.pywebview.api is available.
+      // ── Native folder picker (pywebview or backend Finder dialog) ────────
       const browseBtn = document.getElementById('browse-btn');
+      browseBtn.style.display = '';
 
-      function enableBrowseButton() {
-        browseBtn.style.display = '';
-        browseBtn.addEventListener('click', async () => {
-          try {
-            const path = await window.pywebview.api.pick_folder();
-            if (path) {
-              indexInput.value = path;
-              indexInput.focus();
-            }
-          } catch (err) {
-            // Dialog was cancelled or unavailable - silently ignore
+      browseBtn.addEventListener('click', async () => {
+        browseBtn.disabled = true;
+        try {
+          let path = null;
+          if (window.pywebview?.api?.pick_folder) {
+            path = await window.pywebview.api.pick_folder();
+          } else {
+            const res = await fetch(`${apiBase}/index/pick-folder`, { method: 'POST' });
+            if (res.ok) path = (await res.json()).path;
           }
-        });
-      }
+          if (path) {
+            indexInput.value = path;
+            indexInput.focus();
+          }
+        } catch (err) {
+          // Dialog was cancelled or unavailable - silently ignore
+        } finally {
+          browseBtn.disabled = false;
+        }
+      });
 
-      if (window.pywebview) {
-        enableBrowseButton();
-      } else {
-        window.addEventListener('pywebviewready', enableBrowseButton);
-      }
+      const indexModal = document.getElementById('index-folder-modal');
+      document.getElementById('open-index-modal-btn').addEventListener('click', () => {
+        indexModal.classList.add('active');
+        setTimeout(() => document.getElementById('index-path').focus(), 40);
+      });
+      const closeIndexModal = () => indexModal.classList.remove('active');
+      document.getElementById('close-index-modal-btn').addEventListener('click', closeIndexModal);
+      document.getElementById('cancel-index-modal-btn').addEventListener('click', closeIndexModal);
+      indexModal.addEventListener('click', e => { if (e.target === indexModal) closeIndexModal(); });
 
       // ── Chat panel ────────────────────────────────────────────────────────
       const chatPanel    = document.getElementById('chat-panel');
@@ -3476,7 +4439,11 @@
       function addChatMsg(role, text) {
         const div = document.createElement('div');
         div.className = 'chat-msg ' + role;
-        div.textContent = text;
+        if (role === 'assistant') {
+          div.innerHTML = `<div class="ask-answer-text">${renderMarkdown(text)}</div>`;
+        } else {
+          div.textContent = text;
+        }
         chatMessages.appendChild(div);
         chatMessages.scrollTop = chatMessages.scrollHeight;
       }
@@ -3535,6 +4502,1106 @@
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); }
       });
 
+      // ── Ask: query your library ──────────────────────────────────────────
+      const askForm = document.getElementById('ask-form');
+      const askInput = document.getElementById('ask-input');
+      const askLog = document.getElementById('ask-log');
+      const askTrace = document.getElementById('ask-trace');
+      let askBusy = false;
+      let askSources = [];
+      let askHistory = [];
+
+      function waveAvatar(state) {
+        return `<div class="ask-avatar ${state}" aria-hidden="true">
+          <svg class="wave-mark" viewBox="0 0 64 64" fill="none">
+            <path class="wv1" d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+            <path class="wv2 wv-mid" d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="var(--wave-violet)" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+            <path class="wv3" d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" pathLength="100"/>
+          </svg>
+        </div>`;
+      }
+
+      function askStatusRow(state, line, sub) {
+        return `<div class="ask-status">${waveAvatar(state)}
+          <div><div class="ask-status-line">${escHtml(line)}<span class="ask-dots"><i></i><i></i><i></i></span></div>
+          <div class="ask-status-sub">${escHtml(sub || '')}</div></div>
+        </div>`;
+      }
+
+      function sourceCard(src) {
+        const loc = src.kind === 'note' ? 'note' :
+          (src.page ? `page ${src.page}` :
+           (src.line_start != null ? `lines ${src.line_start}+` :
+            (src.start_sec != null ? `⏱ ${Math.floor(src.start_sec / 60)}:${String(Math.floor(src.start_sec % 60)).padStart(2, '0')}` : '')));
+        return `<button class="ask-source" type="button" data-src-index="${src.index}">
+          <div class="src-top">${src.kind === 'note' ? '<span class="src-note">NOTE</span>' : ''}</div>
+          <div class="src-name">${escHtml(src.title || src.path)}</div>
+          <div class="src-meta">${escHtml(loc)}</div>
+          <div class="src-snip">${escHtml((src.snippet || '').slice(0, 160))}</div>
+        </button>`;
+      }
+
+      function renderAskSources(container, sources) {
+        if (!sources || !sources.length) return;
+        container.innerHTML += `<div class="ask-sources">${sources.map(sourceCard).join('')}</div>`;
+        container.querySelectorAll('.ask-source').forEach(el => {
+          el.addEventListener('click', () => {
+            const idx = parseInt(el.dataset.srcIndex, 10);
+            const src = (window._lastAskSources || []).find(s => s.index === idx);
+            if (src) openPreview(src.document_id, src.chunk_index ?? 0, src);
+          });
+        });
+      }
+
+      function renderMarkdown(rawText) {
+        const src = String(rawText || '').replace(/\r\n/g, '\n');
+        const codeBlocks = [];
+        const withPlaceholders = src.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, _lang, code) => {
+          const idx = codeBlocks.length;
+          codeBlocks.push(`<pre><code>${escHtml(code.replace(/\n$/, ''))}</code></pre>`);
+          return `\x00CODEBLOCK_${idx}\x00`;
+        });
+
+        function formatInline(line) {
+          let s = escHtml(line);
+          s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+          s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+          s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+          s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+          s = s.replace(/\[(\d+)\]/g, (_, n) => `<span class="ask-cite" data-cite="${Number(n)}">${n}</span>`);
+          return s;
+        }
+
+        const lines = withPlaceholders.split('\n');
+        const out = [];
+        let inUl = false, inOl = false, inQuote = [];
+
+        function flushBlocks() {
+          if (inUl) { out.push('</ul>'); inUl = false; }
+          if (inOl) { out.push('</ol>'); inOl = false; }
+          if (inQuote.length) {
+            out.push(`<blockquote>${inQuote.map(formatInline).join('<br/>')}</blockquote>`);
+            inQuote = [];
+          }
+        }
+
+        for (const rawLine of lines) {
+          const trimmed = rawLine.trim();
+
+          const cbMatch = trimmed.match(/^\x00CODEBLOCK_(\d+)\x00$/);
+          if (cbMatch) {
+            flushBlocks();
+            out.push(codeBlocks[Number(cbMatch[1])]);
+            continue;
+          }
+          if (!trimmed) { flushBlocks(); continue; }
+
+          if (trimmed.startsWith('>')) {
+            if (inUl) { out.push('</ul>'); inUl = false; }
+            if (inOl) { out.push('</ol>'); inOl = false; }
+            inQuote.push(trimmed.replace(/^>\s?/, ''));
+            continue;
+          }
+          if (inQuote.length) flushBlocks();
+
+          const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+          if (hMatch) {
+            flushBlocks();
+            const level = hMatch[1].length;
+            out.push(`<h${level}>${formatInline(hMatch[2])}</h${level}>`);
+            continue;
+          }
+
+          const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+          if (ulMatch) {
+            if (inOl) { out.push('</ol>'); inOl = false; }
+            if (!inUl) { out.push('<ul>'); inUl = true; }
+            out.push(`<li>${formatInline(ulMatch[1])}</li>`);
+            continue;
+          }
+
+          const olMatch = trimmed.match(/^\d+[.)]\s+(.+)$/);
+          if (olMatch) {
+            if (inUl) { out.push('</ul>'); inUl = false; }
+            if (!inOl) { out.push('<ol>'); inOl = true; }
+            out.push(`<li>${formatInline(olMatch[1])}</li>`);
+            continue;
+          }
+
+          flushBlocks();
+          out.push(`<p>${formatInline(trimmed)}</p>`);
+        }
+        flushBlocks();
+        return out.join('');
+      }
+
+      function citeChips(answer) {
+        return String(answer).replace(/\[(\d+)\]/g, (m, n) =>
+          `<span class="ask-cite" data-cite="${n}">${n}</span>`);
+      }
+
+      function wireCites(container) {
+        container.querySelectorAll('.ask-cite').forEach(el => {
+          el.addEventListener('click', () => {
+            const n = parseInt(el.dataset.cite, 10);
+            const src = (window._lastAskSources || []).find(s => s.index === n);
+            if (src) openPreview(src.document_id, src.chunk_index ?? 0, src);
+          });
+        });
+      }
+
+      async function askSubmit(e) {
+        e.preventDefault();
+        const question = askInput.value.trim();
+        if (!question || askBusy) return;
+        askBusy = true;
+        askTrace.textContent = '';
+        document.getElementById('ask-empty')?.remove();
+        askLog.insertAdjacentHTML('beforeend',
+          `<div class="ask-question">${escHtml(question)}</div>`);
+        const statusId = 'ask-status-' + Date.now();
+        askLog.insertAdjacentHTML('beforeend',
+          `<div id="${statusId}">${askStatusRow('searching', 'Searching your library…', 'hybrid retrieval')}</div>`);
+        const statusEl = document.getElementById(statusId);
+        askInput.value = '';
+        askInput.disabled = true;
+
+        try {
+          const res = await fetch(`${apiBase}/rag/ask/stream`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ question, history: askHistory.slice(-6) }),
+          });
+          if (!res.ok || !res.body) {
+            const detail = await res.json().catch(() => ({}));
+            throw new Error(detail.detail || `HTTP ${res.status}`);
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let answerEl = null;
+          let answerText = '';
+          let done = false;
+
+          const handleEvent = (ev) => {
+            if (done) return;
+            if (ev.type === 'status') {
+              if (ev.state === 'reading') {
+                statusEl.innerHTML = askStatusRow('reading', 'Reading passages…', 'numbered context for citations');
+              } else if (ev.state === 'writing') {
+                statusEl.innerHTML = askStatusRow('writing', 'Writing the answer…', 'local Qwen');
+              }
+            } else if (ev.type === 'sources') {
+              window._lastAskSources = ev.sources || [];
+              if (ev.mode === 'history_only') {
+                statusEl.innerHTML = askStatusRow('reading', 'Using the previous answer…',
+                  'no new passages matched');
+              } else {
+                statusEl.innerHTML = askStatusRow('reading', 'Reading passages…',
+                  `${ev.sources.length} source(s) · ${ev.confident ? 'relevance ok' : 'low relevance'}`);
+              }
+            } else if (ev.type === 'token') {
+              if (!answerEl) {
+                statusEl.remove();
+                const wrapId = 'ask-answer-' + Date.now();
+                askLog.insertAdjacentHTML('beforeend',
+                  `<div id="${wrapId}" class="ask-answer">
+                     <div class="ask-answer-head">${waveAvatar('writing')} DocFinder <span class="ask-meta"></span></div>
+                     <div class="ask-answer-text" id="${wrapId}-text"></div>
+                   </div>`);
+                answerEl = document.getElementById(wrapId + '-text');
+              }
+              answerText += ev.text;
+              answerEl.innerHTML = renderMarkdown(answerText);
+              askLog.scrollTop = askLog.scrollHeight;
+            } else if (ev.type === 'done') {
+              done = true;
+              if (answerEl) {
+                answerText = ev.answer;
+                answerEl.innerHTML = renderMarkdown(answerText);
+                wireCites(answerEl);
+              } else {
+                statusEl.innerHTML = `<div class="ask-answer">
+                  <div class="ask-answer-head">${waveAvatar('idle')} DocFinder</div>
+                  <div class="ask-answer-text">${renderMarkdown(ev.answer)}</div>
+                </div>`;
+              }
+              window._lastAskSources = ev.sources || [];
+              renderAskSources(answerEl || statusEl, ev.sources);
+              wireCites(answerEl || statusEl);
+              if (ev.mode === 'history_only') {
+                (answerEl || statusEl).insertAdjacentHTML('beforeend',
+                  '<div style="font-size:11px;color:var(--text-3);margin-top:6px;">Based on the previous answer · no new sources</div>');
+              }
+              const finalAnswer = ev.answer || answerText;
+              if (finalAnswer) {
+                askHistory.push({ role: 'user', content: question },
+                                { role: 'assistant', content: finalAnswer });
+                if (askHistory.length > 6) askHistory = askHistory.slice(-6);
+              }
+              askTrace.textContent = ev.mode === 'history_only'
+                ? 'history-only · based on the previous answer'
+                : `${ev.candidates} candidates · ${ev.sources.length} sources` +
+                  (ev.confident ? '' : ' · low relevance');
+            } else if (ev.type === 'error') {
+              done = true;
+              statusEl.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(ev.detail)}</div>`;
+            }
+          };
+
+          while (true) {
+            const { value, done: rdone } = await reader.read();
+            if (rdone) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split('\n\n');
+            buffer = parts.pop();
+            for (const part of parts) {
+              const line = part.split('\n').find(l => l.startsWith('data: '));
+              if (!line) continue;
+              try { handleEvent(JSON.parse(line.slice(6))); } catch (_) {}
+            }
+          }
+        } catch (err) {
+          statusEl.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(err.message)}</div>`;
+        } finally {
+          askBusy = false;
+          askInput.disabled = false;
+          askInput.focus();
+        }
+      }
+      askForm.addEventListener('submit', askSubmit);
+
+      // ── Preview drawer ──────────────────────────────────────────────────
+      const drawer = document.getElementById('preview-drawer');
+      const drawerBody = document.getElementById('preview-body');
+      const drawerTitle = document.getElementById('preview-title');
+      const appShell = document.querySelector('.app-shell');
+      const previewResizer = document.getElementById('preview-resizer');
+      const PREVIEW_MIN = 300;
+      let drawerDocId = null;
+      let drawerPath = null;
+      let previewResize = null;
+
+      function closePreview() {
+        drawer.classList.remove('open');
+        drawer.setAttribute('aria-hidden', 'true');
+        appShell.classList.remove('preview-open');
+        appShell.style.removeProperty('--preview-w');
+        previewResizer.removeAttribute('aria-valuenow');
+        previewResizer.removeAttribute('aria-valuemax');
+      }
+
+      function previewMaxWidth() {
+        const sidebar = document.querySelector('.sidebar');
+        const sidebarRight = sidebar ? sidebar.getBoundingClientRect().right : 232;
+        const overlay = window.matchMedia('(max-width: 980px)').matches;
+        const shellRect = appShell.getBoundingClientRect();
+        const shellPad = overlay ? 0 : parseFloat(getComputedStyle(appShell).paddingRight) || 0;
+        const right = overlay ? window.innerWidth : shellRect.right - shellPad;
+        return Math.max(PREVIEW_MIN, right - sidebarRight);
+      }
+
+      function setPreviewWidth(width) {
+        const max = previewMaxWidth();
+        const w = Math.max(PREVIEW_MIN, Math.min(width, max));
+        appShell.style.setProperty('--preview-w', w + 'px');
+        previewResizer.setAttribute('aria-valuenow', String(Math.round(w)));
+        previewResizer.setAttribute('aria-valuemin', String(PREVIEW_MIN));
+        previewResizer.setAttribute('aria-valuemax', String(Math.round(max)));
+      }
+
+      previewResizer.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        previewResize = { id: e.pointerId, x: e.clientX, w: drawer.getBoundingClientRect().width };
+        try { previewResizer.setPointerCapture(e.pointerId); } catch (_) {}
+        document.body.classList.add('preview-resizing');
+        e.preventDefault();
+      });
+      previewResizer.addEventListener('pointermove', e => {
+        if (!previewResize || e.pointerId !== previewResize.id) return;
+        // A hover (no button pressed) must never resize; this also recovers
+        // from a pointerup that landed outside the handle.
+        if (e.buttons === 0) { endPreviewResize(e); return; }
+        setPreviewWidth(previewResize.w + (previewResize.x - e.clientX));
+      });
+      function endPreviewResize(e) {
+        if (!previewResize || e.pointerId !== previewResize.id) return;
+        previewResize = null;
+        document.body.classList.remove('preview-resizing');
+        try { previewResizer.releasePointerCapture(e.pointerId); } catch (_) {}
+      }
+      window.addEventListener('pointerup', endPreviewResize);
+      window.addEventListener('pointercancel', endPreviewResize);
+      previewResizer.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const step = e.key === 'ArrowLeft' ? 24 : -24;
+        setPreviewWidth(drawer.getBoundingClientRect().width + step);
+      });
+      window.addEventListener('resize', () => {
+        const current = parseFloat(appShell.style.getPropertyValue('--preview-w'));
+        if (current) setPreviewWidth(current);
+      });
+
+      document.getElementById('preview-close').addEventListener('click', closePreview);
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closePreview(); });
+      document.getElementById('preview-open-file').addEventListener('click', () => {
+        if (drawerPath) openDocument(drawerPath);
+      });
+      document.getElementById('preview-reveal').addEventListener('click', () => {
+        if (drawerPath) openDocument(drawerPath, { reveal: true });
+      });
+
+      function previewNotesHtml(docId) {
+        return `<div id="preview-notes" data-doc="${docId}"></div>`;
+      }
+
+      async function openNotesOnly(docId, title) {
+        drawerDocId = docId;
+        const doc = cachedDocuments.find(d => d.id === docId) || {};
+        drawerPath = doc.path || null;
+        drawerTitle.textContent = `Notes · ${title || doc.title || ''}`;
+        drawerBody.innerHTML =
+          `<div class="setting-label" style="margin:2px 0 8px;">Document notes</div>` +
+          previewNotesHtml(docId);
+        drawer.classList.add('open');
+        drawer.setAttribute('aria-hidden', 'false');
+        document.querySelector('.app-shell').classList.add('preview-open');
+        await loadPreviewNotes(docId);
+      }
+
+      async function loadPreviewNotes(docId) {
+        const holder = document.getElementById('preview-notes');
+        if (!holder) return;
+        try {
+          const res = await fetch(`${apiBase}/documents/${docId}/notes`);
+          const data = await res.json();
+          const notes = (data && data.notes) || [];
+          const cards = notes.map(n => `
+            <div class="postit" data-note-id="${n.id}">
+              <div class="postit-head">
+                <span class="postit-label">NOTE</span>
+                <span class="postit-source">${n.source === 'ai' ? 'AI' : 'You'}</span>
+                <button class="postit-ai" type="button" title="Generate with AI">✦</button>
+              </div>
+              <div class="postit-text">${escHtml(n.text)}</div>
+              <div class="postit-actions">
+                <button type="button" data-act="edit">Edit</button>
+                <button type="button" data-act="del">Delete</button>
+              </div>
+            </div>`).join('');
+          holder.innerHTML = cards + `
+            <button class="btn btn-secondary btn-sm" type="button" id="note-add">＋ Note</button>`;
+          holder.querySelectorAll('.postit').forEach(card => {
+            const noteId = card.dataset.noteId;
+            card.querySelector('[data-act="del"]').addEventListener('click', async () => {
+              await fetch(`${apiBase}/notes/${noteId}`, { method: 'DELETE' });
+              loadPreviewNotes(docId);
+            });
+            const editBtn = card.querySelector('[data-act="edit"]');
+            editBtn.onclick = () => beginNoteEdit(card, noteId, docId);
+            card.querySelector('.postit-ai').addEventListener('click', () => {
+              generateNoteInto(docId, beginNoteEdit(card, noteId, docId));
+            });
+          });
+          const addBtn = document.getElementById('note-add');
+          if (addBtn) addBtn.addEventListener('click', () => noteEditor(docId));
+        } catch (_) { holder.innerHTML = ''; }
+      }
+
+      function beginNoteEdit(card, noteId, docId) {
+        let ta = card.querySelector('textarea.note-edit');
+        if (ta) return ta;
+        const textEl = card.querySelector('.postit-text');
+        card.querySelector('.postit-head').insertAdjacentHTML('afterend',
+          `<textarea class="note-edit">${escHtml(textEl.textContent)}</textarea>`);
+        textEl.style.display = 'none';
+        ta = card.querySelector('textarea.note-edit');
+        const editBtn = card.querySelector('[data-act="edit"]');
+        editBtn.textContent = 'Save';
+        editBtn.onclick = async () => {
+          const val = ta.value.trim();
+          if (!val) return;
+          await fetch(`${apiBase}/notes/${noteId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: val }),
+          });
+          loadPreviewNotes(docId);
+        };
+        return ta;
+      }
+
+      async function generateNoteInto(docId, ta, prompt = 'Why does this matter?') {
+        ta.value = '';
+        ta.placeholder = 'Writing the note…';
+        ta.focus();
+        try {
+          const res = await fetch(`${apiBase}/notes/generate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document_id: docId, prompt: prompt || 'Why does this matter?' }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'generation failed');
+          ta.value = data.draft;
+          ta.placeholder = '';
+        } catch (err) {
+          ta.value = '';
+          ta.placeholder = '⚠ ' + err.message;
+        }
+      }
+
+      async function noteEditor(docId) {
+        const holder = document.getElementById('preview-notes');
+        holder.insertAdjacentHTML('afterbegin', `
+          <div class="postit" id="note-draft">
+            <div class="postit-head">
+              <span class="postit-label">NOTE</span>
+              <span class="postit-source">New</span>
+              <button class="postit-ai" type="button" title="Generate with AI">✦</button>
+            </div>
+            <textarea class="note-edit"></textarea>
+            <div class="postit-actions">
+              <button type="button" data-act="save">Save</button>
+              <button type="button" data-act="cancel">Cancel</button>
+            </div>
+          </div>`);
+        const draft = document.getElementById('note-draft');
+        const ta = draft.querySelector('textarea');
+        draft.querySelector('[data-act="cancel"]').addEventListener('click', () => draft.remove());
+        draft.querySelector('.postit-ai').addEventListener('click', () => generateNoteInto(docId, ta));
+        draft.querySelector('[data-act="save"]').addEventListener('click', async () => {
+          const val = ta.value.trim();
+          if (!val) return;
+          const res = await fetch(`${apiBase}/documents/${docId}/notes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: val, source: 'manual' }),
+          });
+          if (res.ok) { draft.remove(); loadPreviewNotes(docId); }
+        });
+        ta.focus();
+      }
+
+      async function openPreview(docId, chunkIndex, src) {
+        drawerDocId = docId;
+        drawerTitle.textContent = (src && (src.title || src.path)) || 'Preview';
+        drawer.classList.add('open');
+        drawer.setAttribute('aria-hidden', 'false');
+        document.querySelector('.app-shell').classList.add('preview-open');
+        if (src && src.kind === 'note') {
+          drawerPath = src.path;
+          drawerBody.innerHTML = `<div class="postit">
+              <div class="postit-head"><span class="postit-label">NOTE</span><span class="postit-source">You</span></div>
+              <div class="postit-text">${escHtml(src.snippet || '')}</div>
+            </div>` + previewNotesHtml(docId);
+          loadPreviewNotes(docId);
+          return;
+        }
+        drawerBody.innerHTML = '<div class="ask-status">…loading preview</div>';
+        try {
+          const res = await fetch(`${apiBase}/preview/${docId}/${chunkIndex}`);
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || 'preview failed');
+          drawerPath = data.path;
+          let html = '';
+          if (data.kind === 'pdf' && data.image) {
+            const hls = (data.highlights || []).map(h =>
+              `<div class="preview-hl" style="left:${h[0]*100}%;top:${h[1]*100}%;width:${h[2]*100}%;height:${h[3]*100}%"></div>`
+            ).join('');
+            html += `<div class="preview-page"><img src="${data.image}" alt="page ${data.page}">${hls}</div>
+              <div class="ask-trace">Page ${data.page} of ${data.total_pages}</div>`;
+          } else if (data.kind === 'text') {
+            const lines = (data.text || '').split('\n').map(escHtml).join('\n');
+            html += `<div class="preview-text">${lines}</div>
+              <div class="ask-trace">Lines ${data.lines.start}–${data.lines.end}</div>`;
+          } else if (data.kind === 'image') {
+            html += `<img class="preview-media" src="${apiBase}/preview/media/${docId}" alt="">`;
+          } else if (data.kind === 'audio' || data.kind === 'video') {
+            const tag = data.kind === 'audio' ? 'audio' : 'video';
+            html += `<${tag} class="preview-media" controls ${data.timestamp ? `src="${apiBase}/preview/media/${docId}#t=${Math.floor(data.timestamp)}"` : `src="${apiBase}/preview/media/${docId}"`}></${tag}>`;
+          } else {
+            html += `<div class="preview-text">${escHtml(data.text || '')}</div>`;
+          }
+          html += previewNotesHtml(docId);
+          drawerBody.innerHTML = html;
+          loadPreviewNotes(docId);
+        } catch (err) {
+          drawerBody.innerHTML = `<div class="ask-answer-text">⚠ ${escHtml(err.message)}</div>`;
+        }
+      }
+
+      // ── Sidebar: collections + sync status ───────────────────────────────
+      // ── 3.0 UI wiring: collections, sync, theme, filters ────────────────
+      async function fetchJson(path, opts) {
+        const res = await fetch(apiBase + path, opts);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        return data;
+      }
+
+      let collectionsCache = [];
+      let libFilter = { kind: 'all', collectionId: null };
+      let searchFilter = { favorite: false, notes: false, collectionId: null };
+      let watchedFolders = [];
+
+      const TAG_COLORS = ['#9aa0b4', '#5448e8', '#18a96b', '#f59e0b', '#ec4899', '#0ea5e9', '#ef4444'];
+      let collectionColors = {};
+      try { collectionColors = JSON.parse(localStorage.getItem('df_collection_colors') || '{}'); } catch (_) { collectionColors = {}; }
+      function saveCollectionColors() {
+        try { localStorage.setItem('df_collection_colors', JSON.stringify(collectionColors)); } catch (_) {}
+      }
+      function colorFor(id) { return collectionColors[String(id)] || TAG_COLORS[0]; }
+
+      function renderSidebarCollections() {
+        const sidebar = document.getElementById('sidebar-collections');
+        if (!sidebar) return;
+        sidebar.innerHTML = collectionsCache.map(c =>
+          `<a class="sidebar-collection" data-collection-id="${c.id}">
+             <span class="tag-dot" style="background:${escHtml(colorFor(c.id))}" title="Click to change color"></span>${escHtml(c.name)}
+             <span class="count">${c.document_count}</span>
+           </a>`).join('') ||
+          '<div class="setting-sub" style="padding:0 8px;">No tags yet</div>';
+        sidebar.querySelectorAll('[data-collection-id]').forEach(el => {
+          const collection = collectionsCache.find(c => c.id === Number(el.dataset.collectionId));
+          el.addEventListener('click', () => {
+            libFilter = { kind: 'collection', collectionId: Number(el.dataset.collectionId) };
+            document.querySelector('[data-tab="documents"]').click();
+            renderLibraryFilterChips();
+            renderDocuments();
+          });
+          if (!collection) return;
+          const openMenu = event => {
+            event.preventDefault();
+            openTagMenu(event, collection);
+          };
+          el.addEventListener('contextmenu', openMenu);
+          el.addEventListener('dblclick', openMenu);
+          el.querySelector('.tag-dot')?.addEventListener('click', event => {
+            event.stopPropagation();
+            openColorPopover(collection, event.clientX, event.clientY);
+          });
+        });
+      }
+
+      let tagMenuTarget = null;
+      function openTagMenu(event, collection) {
+        tagMenuTarget = collection;
+        const menu = document.getElementById('tag-ctx-menu');
+        menu.style.left = Math.min(event.clientX, window.innerWidth - 170) + 'px';
+        menu.style.top = event.clientY + 'px';
+        menu.classList.add('open');
+        document.getElementById('tag-color-popover').classList.remove('open');
+      }
+
+      function openColorPopover(collection, x, y) {
+        tagMenuTarget = collection;
+        const pop = document.getElementById('tag-color-popover');
+        const swatches = document.getElementById('tag-color-popover-swatches');
+        swatches.innerHTML = TAG_COLORS.map(c =>
+          `<button type="button" class="tag-swatch ${c === colorFor(collection.id) ? 'selected' : ''}"
+                   data-color="${c}" style="background:${c}"></button>`).join('');
+        swatches.querySelectorAll('.tag-swatch').forEach(btn => {
+          btn.addEventListener('click', () => {
+            collectionColors[String(collection.id)] = btn.dataset.color;
+            saveCollectionColors();
+            renderSidebarCollections();
+            pop.classList.remove('open');
+          });
+        });
+        pop.style.left = Math.min(x, window.innerWidth - 190) + 'px';
+        pop.style.top = (y + 8) + 'px';
+        pop.classList.add('open');
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+      }
+
+      document.getElementById('tag-ctx-rename')?.addEventListener('click', () => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        if (tagMenuTarget) openTagEditor(tagMenuTarget);
+      });
+      document.getElementById('tag-ctx-color')?.addEventListener('click', event => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        if (tagMenuTarget) openColorPopover(tagMenuTarget, event.clientX, event.clientY);
+      });
+      document.getElementById('tag-ctx-delete')?.addEventListener('click', async () => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        if (!tagMenuTarget) return;
+        if (!confirm(`Delete tag "${tagMenuTarget.name}"? Documents stay in the library.`)) return;
+        try {
+          await fetchJson(`/collections/${tagMenuTarget.id}`, { method: 'DELETE' });
+          delete collectionColors[String(tagMenuTarget.id)];
+          saveCollectionColors();
+          if (libFilter.collectionId === tagMenuTarget.id) libFilter = { kind: 'all', collectionId: null };
+          tagMenuTarget = null;
+          await loadCollections();
+          await loadDocuments();
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+      document.addEventListener('click', () => {
+        document.getElementById('tag-ctx-menu').classList.remove('open');
+        document.getElementById('tag-color-popover').classList.remove('open');
+      });
+
+      function openTagEditor(existing) {
+        const host = document.getElementById('sidebar-collections');
+        host.querySelector('.tag-inline-editor')?.remove();
+        let chosenColor = existing ? colorFor(existing.id) : TAG_COLORS[0];
+        const wrap = document.createElement('div');
+        wrap.className = 'tag-inline-editor';
+        wrap.innerHTML = `
+          <div class="tag-inline-top">
+            <span class="tag-dot" style="background:${chosenColor}"></span>
+            <input class="tag-inline-input" placeholder="Tag name…" value="${existing ? escHtml(existing.name) : ''}" />
+          </div>
+          <div class="tag-color-palette">
+            ${TAG_COLORS.map(c => `<button type="button" class="tag-swatch ${c === chosenColor ? 'selected' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}
+          </div>`;
+        host.prepend(wrap);
+        const input = wrap.querySelector('.tag-inline-input');
+        const dot = wrap.querySelector('.tag-dot');
+        let finished = false;
+
+        wrap.querySelectorAll('.tag-swatch').forEach(sw => {
+          sw.addEventListener('mousedown', event => {
+            event.preventDefault();
+            chosenColor = sw.dataset.color;
+            dot.style.background = chosenColor;
+            wrap.querySelectorAll('.tag-swatch').forEach(s => s.classList.toggle('selected', s === sw));
+          });
+        });
+
+        async function finish(save) {
+          if (finished) return;
+          finished = true;
+          const name = input.value.trim();
+          wrap.remove();
+          if (!save || !name) { await loadCollections(); return; }
+          try {
+            let id = existing ? existing.id : null;
+            if (existing) {
+              await fetchJson(`/collections/${existing.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name }),
+              });
+            } else {
+              const created = await fetchJson('/collections', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name }),
+              });
+              id = created.id;
+            }
+            if (id != null) {
+              collectionColors[String(id)] = chosenColor;
+              saveCollectionColors();
+            }
+            await loadCollections();
+            await loadDocuments();
+          } catch (err) { showToast(err.message, 'error'); }
+        }
+
+        input.addEventListener('keydown', event => {
+          if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+          else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+        });
+        input.addEventListener('blur', () => { if (!finished) finish(true); });
+        input.focus();
+        input.select();
+      }
+
+      async function loadCollections() {
+        try {
+          const data = await fetchJson('/collections');
+          collectionsCache = data.collections || [];
+        } catch (_) {
+          collectionsCache = [];
+        }
+        renderCollectionSurfaces();
+      }
+
+      function renderCollectionSurfaces() {
+        renderSidebarCollections();
+
+        const libChips = document.getElementById('lib-collection-chips');
+        if (libChips) {
+          libChips.innerHTML = collectionsCache.map(c =>
+            `<button type="button" class="chip ${libFilter.kind === 'collection' && libFilter.collectionId === c.id ? 'active' : ''}"
+                     data-lib-collection="${c.id}">${escHtml(c.name)} ${c.document_count}
+               <span data-manage="${c.id}" title="Rename or delete">⋯</span></button>`).join('');
+          libChips.querySelectorAll('[data-lib-collection]').forEach(el => {
+            el.addEventListener('click', event => {
+              if (event.target.dataset.manage) {
+                manageCollection(Number(event.target.dataset.manage));
+                return;
+              }
+              libFilter = { kind: 'collection', collectionId: Number(el.dataset.libCollection) };
+              renderLibraryFilterChips();
+              renderDocuments();
+            });
+          });
+        }
+
+        const searchChips = document.getElementById('search-collection-chips');
+        if (searchChips) {
+          searchChips.innerHTML = collectionsCache.map(c =>
+            `<button type="button" class="chip ${searchFilter.collectionId === c.id ? 'active' : ''}"
+                     data-search-collection="${c.id}">${escHtml(c.name)}</button>`).join('');
+          searchChips.querySelectorAll('[data-search-collection]').forEach(el => {
+            el.addEventListener('click', () => {
+              searchFilter.collectionId = searchFilter.collectionId === Number(el.dataset.searchCollection)
+                ? null : Number(el.dataset.searchCollection);
+              renderSearchFilterChips();
+            });
+          });
+        }
+      }
+
+      function renderLibraryFilterChips() {
+        document.querySelectorAll('[data-lib-filter]').forEach(el => {
+          const kind = el.dataset.libFilter;
+          el.classList.toggle('active',
+            (kind === 'all' && libFilter.kind === 'all') ||
+            (kind === 'favorite' && libFilter.kind === 'favorite') ||
+            (kind === 'notes' && libFilter.kind === 'notes'));
+        });
+      }
+
+      function renderSearchFilterChips() {
+        document.querySelectorAll('[data-search-filter]').forEach(el => {
+          const kind = el.dataset.searchFilter;
+          el.classList.toggle('active',
+            (kind === 'all' && !searchFilter.favorite && !searchFilter.notes && !searchFilter.collectionId) ||
+            (kind === 'favorite' && searchFilter.favorite) ||
+            (kind === 'notes' && searchFilter.notes));
+        });
+        renderCollectionSurfaces();
+      }
+
+      async function createCollection() {
+        openTagEditor(null);
+      }
+
+      async function manageCollection(id) {
+        const collection = collectionsCache.find(c => c.id === id);
+        if (!collection) return;
+        openTagMenu(
+          { clientX: window.innerWidth - 220, clientY: 120, preventDefault() {} },
+          collection
+        );
+      }
+
+      let tagPickerDocId = null;
+      const tagPickerModal = document.getElementById('tag-picker-modal');
+      const tagPickerList = document.getElementById('tag-picker-list');
+      const tagNewBtn = document.getElementById('tag-picker-new');
+      const tagNewEditor = document.getElementById('tag-picker-new-editor');
+      const closeTagNewEditor = () => {
+        tagNewEditor.innerHTML = '';
+        tagNewBtn.hidden = false;
+      };
+      const closeTagPicker = () => {
+        tagPickerModal.classList.remove('active');
+        closeTagNewEditor();
+        tagPickerDocId = null;
+      };
+
+      function renderTagPickerRows() {
+        if (tagPickerDocId == null) return;
+        const doc = cachedDocuments.find(d => d.id === tagPickerDocId) || {};
+        const current = new Set((doc.collections || []).map(c => c.id));
+        tagPickerList.innerHTML = collectionsCache.length
+          ? collectionsCache.map(c =>
+              `<label class="pk-row">
+                 <input type="checkbox" data-cid="${c.id}" ${current.has(c.id) ? 'checked' : ''}>
+                 ${escHtml(c.name)}
+                 <span style="margin-left:auto;font-size:9px;color:var(--text-3)">${c.document_count}</span>
+               </label>`).join('')
+          : '<span class="setting-sub">No tags yet</span>';
+        tagPickerList.querySelectorAll('input[data-cid]').forEach(cb => {
+          cb.addEventListener('change', async () => {
+            try {
+              const cid = Number(cb.dataset.cid);
+              if (cb.checked) {
+                await fetchJson(`/collections/${cid}/documents`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ document_ids: [tagPickerDocId] }),
+                });
+              } else {
+                await fetchJson(`/collections/${cid}/documents/${tagPickerDocId}`, { method: 'DELETE' });
+              }
+              await loadCollections();
+              await loadDocuments();
+            } catch (err) { showToast(err.message, 'error'); }
+          });
+        });
+      }
+
+      function openTagPicker(docId) {
+        tagPickerDocId = docId;
+        renderTagPickerRows();
+        tagPickerModal.classList.add('active');
+      }
+
+      document.getElementById('close-tag-picker').addEventListener('click', closeTagPicker);
+      tagPickerModal.addEventListener('click', e => { if (e.target === tagPickerModal) closeTagPicker(); });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && tagPickerModal.classList.contains('active')) closeTagPicker();
+      });
+      tagNewBtn.addEventListener('click', () => {
+        if (tagNewEditor.querySelector('.tag-inline-editor')) {
+          tagNewEditor.querySelector('.tag-inline-input').focus();
+          return;
+        }
+        let chosenColor = TAG_COLORS[0];
+        tagNewBtn.hidden = true;
+        tagNewEditor.innerHTML = `
+          <div class="tag-inline-editor">
+            <div class="tag-inline-top">
+              <span class="tag-dot" style="background:${chosenColor}"></span>
+              <input class="tag-inline-input" placeholder="Tag name…" />
+            </div>
+            <div class="tag-color-palette">
+              ${TAG_COLORS.map(c => `<button type="button" class="tag-swatch ${c === chosenColor ? 'selected' : ''}" data-color="${c}" style="background:${c}"></button>`).join('')}
+            </div>
+          </div>`;
+        const wrap = tagNewEditor.querySelector('.tag-inline-editor');
+        const input = wrap.querySelector('.tag-inline-input');
+        const dot = wrap.querySelector('.tag-dot');
+        wrap.querySelectorAll('.tag-swatch').forEach(sw => {
+          sw.addEventListener('mousedown', event => {
+            event.preventDefault();
+            chosenColor = sw.dataset.color;
+            dot.style.background = chosenColor;
+            wrap.querySelectorAll('.tag-swatch').forEach(s => s.classList.toggle('selected', s === sw));
+          });
+        });
+        input.addEventListener('keydown', async event => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeTagNewEditor();
+            return;
+          }
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          const name = input.value.trim();
+          if (!name) return;
+          try {
+            const created = await fetchJson('/collections', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name }),
+            });
+            if (created.id != null) {
+              collectionColors[String(created.id)] = chosenColor;
+              saveCollectionColors();
+            }
+            await loadCollections();
+            await loadDocuments();
+            closeTagNewEditor();
+            renderTagPickerRows();
+          } catch (err) { showToast(err.message, 'error'); }
+        });
+        input.focus();
+      });
+
+      async function loadSyncStatus() {
+        try {
+          const data = await fetchJson('/sync/status');
+          watchedFolders = data.watched_folders || [];
+          const detail = document.getElementById('sync-detail');
+          if (detail) {
+            detail.textContent = watchedFolders.length
+              ? `${watchedFolders.length} folders · ${data.pending} queued`
+              : 'No watched folders';
+          }
+          const side = document.getElementById('sync-status-text');
+          if (side) side.textContent = watchedFolders.length
+            ? `${watchedFolders.length} watched folders` : 'Index up to date';
+          const holder = document.getElementById('watched-folders');
+          if (holder) {
+            holder.innerHTML = watchedFolders.map(folder =>
+              `<span class="folder-chip" title="${escHtml(folder)}">
+                 ${escHtml(folder.split('/').slice(-2).join('/'))}
+                 <span class="rm" data-remove-folder="${escHtml(folder)}">×</span>
+               </span>`).join('') ||
+              '<span class="setting-sub">No watched folders</span>';
+            holder.querySelectorAll('[data-remove-folder]').forEach(el => {
+              el.addEventListener('click', async () => {
+                try {
+                  await fetchJson('/sync/folders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ remove: [el.dataset.removeFolder] }),
+                  });
+                  await loadSyncStatus();
+                } catch (err) { showToast(err.message, 'error'); }
+              });
+            });
+          }
+        } catch (_) { /* sync is optional */ }
+      }
+
+      function applyTheme(theme) {
+        const value = theme === 'light' || theme === 'dark' ? theme : 'system';
+        if (value === 'system') delete document.documentElement.dataset.theme;
+        else document.documentElement.dataset.theme = value;
+        document.querySelectorAll('[data-theme-choice]').forEach(btn => {
+          btn.classList.toggle('on', btn.dataset.themeChoice === value);
+        });
+      }
+
+      async function setTheme(theme) {
+        applyTheme(theme);
+        try {
+          await fetchJson('/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ theme }),
+          });
+        } catch (err) { showToast(err.message, 'error'); }
+      }
+
+      document.querySelectorAll('[data-theme-choice]').forEach(btn => {
+        btn.addEventListener('click', () => setTheme(btn.dataset.themeChoice));
+      });
+      fetch(`${apiBase}/settings`).then(r => r.json()).then(s => {
+        applyTheme(s.theme || 'system');
+        const chip = document.getElementById('ask-model-chip');
+        if (chip) chip.textContent = s.rag_model || 'Local model';
+      }).catch(() => applyTheme('system'));
+
+      document.querySelectorAll('[data-lib-filter]').forEach(el => {
+        el.addEventListener('click', () => {
+          libFilter = { kind: el.dataset.libFilter, collectionId: null };
+          renderLibraryFilterChips();
+          renderDocuments();
+        });
+      });
+
+      document.querySelectorAll('[data-search-filter]').forEach(el => {
+        el.addEventListener('click', () => {
+          const kind = el.dataset.searchFilter;
+          if (kind === 'all') searchFilter = { favorite: false, notes: false, collectionId: null };
+          if (kind === 'favorite') searchFilter.favorite = !searchFilter.favorite;
+          if (kind === 'notes') searchFilter.notes = !searchFilter.notes;
+          renderSearchFilterChips();
+          if (document.getElementById('query').value.trim()) searchForm.requestSubmit();
+        });
+      });
+
+      document.getElementById('search-folders-toggle').addEventListener('click', () => {
+        const box = document.getElementById('search-filters-box');
+        box.style.display = box.style.display === 'none' ? 'block' : 'none';
+      });
+
+      document.getElementById('new-collection-btn').addEventListener('click', createCollection);
+      document.getElementById('sidebar-new-collection').addEventListener('click', createCollection);
+
+      document.getElementById('watch-btn').addEventListener('click', async () => {
+        const path = document.getElementById('index-path').value.trim();
+        if (!path) { showToast('Choose a folder to watch', 'error'); return; }
+        try {
+          await fetchJson('/sync/folders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ add: [path] }),
+          });
+          // Import files already in the folder; the watcher only sees later changes.
+          const synced = await fetchJson('/sync/reconcile', { method: 'POST' });
+          await loadSyncStatus();
+          showToast(synced.events ? `Folder watched · ${synced.events} modifiche in coda` : 'Folder watched');
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+
+      document.getElementById('reprocess-btn').addEventListener('click', async () => {
+        try {
+          const data = await fetchJson('/index/reprocess-scanned', { method: 'POST' });
+          if (!data.job_id) { showToast('No scanned documents to reprocess'); return; }
+          const statusEl = document.getElementById('index-status');
+          const poll = async () => {
+            const job = await fetchJson(`/index/status/${data.job_id}`);
+            if (statusEl) statusEl.innerHTML =
+              `<div class="setting-sub">OCR: ${job.processed}/${job.total}${job.current_file ? ' · ' + escHtml(job.current_file) : ''}</div>`;
+            if (job.status === 'running') { setTimeout(poll, 800); return; }
+            showToast(job.status === 'complete' ? 'OCR completato' : 'OCR non riuscito',
+                      job.status === 'complete' ? 'success' : 'error');
+            await loadDocuments();
+          };
+          poll();
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+
+      document.getElementById('assign-collection-btn').addEventListener('click', async () => {
+        const ids = [...selectedDocIds].map(Number);
+        if (!ids.length) return;
+        const name = prompt('Add to which tag?');
+        if (!name || !name.trim()) return;
+        try {
+          let collection = collectionsCache.find(
+            c => c.name.toLowerCase() === name.trim().toLowerCase());
+          if (!collection) {
+            const created = await fetchJson('/collections', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: name.trim() }),
+            });
+            collection = { id: created.id, name: name.trim() };
+          }
+          await fetchJson(`/collections/${collection.id}/documents`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ document_ids: ids }),
+          });
+          await loadCollections();
+          await loadDocuments();
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+
+      document.getElementById('favorite-selected-btn').addEventListener('click', async () => {
+        const ids = [...selectedDocIds].map(Number);
+        try {
+          for (const id of ids) {
+            await fetchJson(`/documents/${id}/favorite`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ favorite: true }),
+            });
+          }
+          await loadDocuments();
+        } catch (err) { showToast(err.message, 'error'); }
+      });
+
+      function newChat() {
+        askHistory = [];
+        document.getElementById('ask-log').innerHTML = `
+          <div class="ask-empty" id="ask-empty">
+            <p class="ask-empty-title">Ask a question about your documents</p>
+            <p class="ask-empty-sub">DocFinder retrieves the most relevant passages from your library and answers with cited sources.</p>
+          </div>`;
+        document.getElementById('ask-trace').textContent = '';
+        document.querySelector('[data-tab="ask"]').click();
+        document.getElementById('ask-input').focus();
+      }
+      document.getElementById('ask-new-btn').addEventListener('click', newChat);
+      document.getElementById('sidebar-new-chat').addEventListener('click', newChat);
+
+      // ⌘1 Ask · ⌘2 Search · ⌘N New chat
+      document.addEventListener('keydown', e => {
+        if (!(e.metaKey || e.ctrlKey)) return;
+        if (e.key === '1') { e.preventDefault(); document.querySelector('[data-tab="ask"]').click(); document.getElementById('ask-input').focus(); }
+        else if (e.key === '2') { e.preventDefault(); document.querySelector('[data-tab="search"]').click(); setTimeout(() => document.getElementById('query').focus(), 40); }
+        else if (e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
+      });
+
+      loadCollections();
+      loadSyncStatus();
+      loadDocuments();
+      setInterval(loadSyncStatus, 5000);
+
       // ── Spotlight overlay ─────────────────────────────────────────────────
       (function () {
         const overlay  = document.getElementById('spotlight-overlay');
@@ -3551,37 +5618,69 @@
         function slShortPath(p) { return String(p).split(/[/\\]/).slice(-3).join('/'); }
 
         function slSetActive(idx) {
+          if (!slItems.length) return;
           slActive = Math.max(0, Math.min(idx, slItems.length - 1));
-          slResult.querySelectorAll('.sl-result-item').forEach((el, i) =>
-            el.classList.toggle('active', i === slActive));
+          slResult.querySelectorAll('.spot-item').forEach((el, i) => {
+            const on = i === slActive;
+            el.classList.toggle('active', on);
+            const key = el.querySelector('.spot-key');
+            if (key) key.textContent = on ? '↵' : '⌘↩';
+          });
+        }
+
+        function slBadge(path) {
+          const ext = slExt(path);
+          if (ext === 'pdf') return { cls: 'pdf', label: 'PDF' };
+          if (['doc', 'docx', 'odt', 'rtf', 'pages'].includes(ext)) return { cls: 'doc', label: ext.toUpperCase() };
+          if (['m4a', 'mp3', 'wav', 'flac', 'ogg', 'mp4', 'mov', 'mkv'].includes(ext)) return { cls: 'audio', label: 'AUDIO' };
+          if (['eml', 'mbox', 'msg'].includes(ext)) return { cls: 'mail', label: 'MAIL' };
+          if (['md', 'txt', 'csv', 'xlsx', 'html', 'epub'].includes(ext)) return { cls: 'md', label: ext.toUpperCase() };
+          return { cls: 'doc', label: (ext || 'DOC').toUpperCase() };
         }
 
         function slRender(items) {
-          slItems = items; slActive = -1;
+          slItems = items;
+          slActive = items.length ? 0 : -1;
           if (!items.length) {
             slResult.innerHTML = '<div class="sl-empty">No results found</div>'; return;
           }
-          slResult.innerHTML = items.map((r, i) => `
-            <div class="sl-result-item" data-index="${i}" data-path="${escHtmlSl(r.path)}">
-              <div class="sl-result-title">${escHtmlSl(r.title || slExt(r.path).toUpperCase() + ' document')}</div>
-              <div class="sl-result-snippet">${escHtmlSl(r.text)}</div>
-              <div class="sl-result-meta">
-                <span class="sl-result-type">${escHtmlSl(slExt(r.path) || 'doc')}</span>
-                <span class="sl-result-path" title="${escHtmlSl(r.path)}">${escHtmlSl(slShortPath(r.path))}</span>
-                <span class="sl-result-score">${Math.round(r.score * 100)}%</span>
+          slResult.innerHTML = items.map((r, i) => {
+            const b = slBadge(r.path);
+            const meta = r.metadata || {};
+            const loc = meta.page ? `Page ${meta.page}` : (meta.line_start ? `L${meta.line_start}` : (meta.timestamp || ''));
+            const snippet = String(r.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+            const sub = [loc, snippet ? `“${escHtmlSl(snippet)}…”` : ''].filter(Boolean).join(' · ');
+            const title = r.title || String(r.path).split(/[/\\]/).pop();
+            return `
+            <div class="spot-item ${i === 0 ? 'active' : ''}" data-index="${i}" data-path="${escHtmlSl(r.path)}">
+              <span class="file-badge ${b.cls}">${escHtmlSl(b.label)}</span>
+              <div class="spot-body">
+                <div class="spot-title">${escHtmlSl(title)}</div>
+                <div class="spot-sub">${sub || escHtmlSl(r.path)}</div>
               </div>
-            </div>`).join('');
-          slResult.querySelectorAll('.sl-result-item').forEach(el => {
-            el.addEventListener('click', () => slOpen(slItems[parseInt(el.dataset.index)]));
+              <span class="spot-key">${i === 0 ? '↵' : '⌘↩'}</span>
+            </div>`;
+          }).join('');
+          slResult.querySelectorAll('.spot-item').forEach(el => {
+            el.addEventListener('click', ev => slOpen(slItems[parseInt(el.dataset.index)], ev.metaKey || ev.ctrlKey));
             el.addEventListener('mouseenter', () => slSetActive(parseInt(el.dataset.index)));
           });
         }
 
-        async function slOpen(path) {
+        async function slOpen(item, reveal = false) {
+          const isObj = item && typeof item === 'object';
+          const path = isObj ? item.path : item;
+          const meta = (isObj && item.metadata) || {};
           try {
             await fetch('/open', { method: 'POST',
               headers: {'Content-Type':'application/json'},
-              body: JSON.stringify({ path: (item && typeof item === 'object') ? item.path : item, page: ((item && item.metadata) || {}).page || null, line: (((item && item.metadata) || {}).line_start) || null, start_sec: (item && item.metadata && item.metadata.start_sec !== undefined) ? item.metadata.start_sec : null }) });
+              body: JSON.stringify({
+                path,
+                reveal: Boolean(reveal),
+                page: meta.page || null,
+                line: meta.line_start || null,
+                start_sec: meta.start_sec !== undefined ? meta.start_sec : null
+              }) });
           } catch (_) {}
           hideSpotlightOverlay();
         }
@@ -3610,8 +5709,8 @@
         slInput.addEventListener('input', () => {
           clearTimeout(slDebounce);
           const q = slInput.value.trim();
-          if (q.length < 3) { slResult.innerHTML = ''; slItems = []; return; }
-          slDebounce = setTimeout(() => slSearch(slInput.value), 250);
+          if (q.length < 2) { slResult.innerHTML = ''; slItems = []; return; }
+          slDebounce = setTimeout(() => slSearch(slInput.value), 220);
         });
 
         // Use document-level keydown so Escape works even if the input lost focus
@@ -3620,12 +5719,12 @@
           if (e.key === 'Escape') { hideSpotlightOverlay(); return; }
           if (e.key === 'ArrowDown') {
             e.preventDefault(); slSetActive(slActive + 1);
-            slResult.querySelectorAll('.sl-result-item')[slActive]?.scrollIntoView({block:'nearest'});
+            slResult.querySelectorAll('.spot-item')[slActive]?.scrollIntoView({block:'nearest'});
           } else if (e.key === 'ArrowUp') {
             e.preventDefault(); slSetActive(slActive - 1);
-            slResult.querySelectorAll('.sl-result-item')[slActive]?.scrollIntoView({block:'nearest'});
+            slResult.querySelectorAll('.spot-item')[slActive]?.scrollIntoView({block:'nearest'});
           } else if (e.key === 'Enter' && slActive >= 0 && slItems[slActive]) {
-            slOpen(slItems[slActive]);
+            slOpen(slItems[slActive], e.metaKey || e.ctrlKey);
           }
         });
 

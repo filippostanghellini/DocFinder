@@ -290,3 +290,145 @@ class TestSearcher:
         assert len(results) == 0
         # Reranker should not be called for empty results
         mock_reranker.rerank.assert_not_called()
+
+
+class TestSearchFiltersAndNotes:
+    """Collection/favorite filters and note merging against a real store."""
+
+    def _seed(self, store, path, sha, vectors):
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        doc = DocumentMetadata(path=Path(path), title=path, sha256=sha, mtime=1.0, size=10)
+        doc_id, _ = store.init_document(doc)
+        chunks = [
+            ChunkRecord(
+                document_path=Path(path),
+                index=i,
+                text=f"chunk {i} of {path}",
+                metadata={"title": path, "page": i + 1},
+            )
+            for i in range(len(vectors))
+        ]
+        store.insert_chunks(doc_id, chunks, np.asarray(vectors, dtype="float32"))
+        return doc_id
+
+    def _store(self, tmp_path):
+        from docfinder.index.storage import SQLiteVectorStore
+
+        return SQLiteVectorStore(tmp_path / "s.db", dimension=4)
+
+    def test_store_search_filters_by_collection(self, tmp_path):
+        store = self._store(tmp_path)
+        try:
+            a = self._seed(store, "/tmp/a.pdf", "sa", [[1.0, 0.0, 0.0, 0.0]])
+            self._seed(store, "/tmp/b.pdf", "sb", [[1.0, 0.0, 0.0, 0.0]])
+            cid = store.add_collection("Contratti")
+            store.set_document_collections(a, [cid])
+
+            query = np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32")
+            rows = store.search(query, top_k=10, collection_ids=[cid])
+            assert rows and all(r["path"] == str(Path("/tmp/a.pdf")) for r in rows)
+
+            rows = store.search(query, top_k=10, collection_ids=[])
+            assert rows == []
+        finally:
+            store.close()
+
+    def test_store_search_filters_favorite(self, tmp_path):
+        store = self._store(tmp_path)
+        try:
+            a = self._seed(store, "/tmp/a.pdf", "sa", [[1.0, 0.0, 0.0, 0.0]])
+            self._seed(store, "/tmp/b.pdf", "sb", [[1.0, 0.0, 0.0, 0.0]])
+            store.set_favorite(a, True)
+
+            query = np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32")
+            rows = store.search(query, top_k=10, favorite=True)
+            assert rows and all(r["path"] == str(Path("/tmp/a.pdf")) for r in rows)
+
+            rows = store.search(query, top_k=10, favorite=False)
+            assert rows and all(r["path"] == str(Path("/tmp/b.pdf")) for r in rows)
+        finally:
+            store.close()
+
+    def test_searcher_include_notes_merges_note_hit(self, tmp_path):
+        import sqlite3 as _sq
+
+        store = self._store(tmp_path)
+        try:
+            doc_id = self._seed(store, "/tmp/a.pdf", "sa", [[0.0, 1.0, 0.0, 0.0]])
+            store.add_note(
+                doc_id,
+                "nota importante per Acme",
+                embedding=_sq.Binary(np.asarray([1.0, 0.0, 0.0, 0.0], dtype="float32").tobytes()),
+            )
+
+            embedder = MagicMock()
+            embedder.embed_query.return_value = np.asarray([1.0, 0.0, 0.0, 0.0])
+            searcher = Searcher(embedder, store)
+
+            with_notes = searcher.search("importante acme", top_k=5, include_notes=True)
+            kinds = {(r.kind, r.note_id) for r in with_notes}
+            assert ("note", 1) in kinds
+
+            without_notes = searcher.search("importante acme", top_k=5, include_notes=False)
+            assert all(r.kind == "chunk" for r in without_notes)
+        finally:
+            store.close()
+
+
+class TestNoteScope:
+    def test_search_notes_respects_favorite_scope(self, tmp_path):
+        from docfinder.index.storage import SQLiteVectorStore
+
+        store = SQLiteVectorStore(tmp_path / "n.db", dimension=4)
+        try:
+            from docfinder.models import ChunkRecord, DocumentMetadata
+
+            doc = DocumentMetadata(
+                path=Path("/tmp/private.pdf"), title="p", sha256="s", mtime=1.0, size=1
+            )
+            docs = [ChunkRecord(document_path=doc.path, index=0, text="x", metadata={"title": "p"})]
+            doc_id, _ = store.init_document(doc, privacy=True)
+            store.insert_chunks(doc_id, docs, np.zeros((1, 4), dtype="float32"))
+            import sqlite3 as _sq
+
+            store.add_note(
+                doc_id,
+                "nota riservata",
+                embedding=_sq.Binary(np.asarray([1, 0, 0, 0], dtype="float32").tobytes()),
+            )
+
+            hits = store.search_notes(np.asarray([1, 0, 0, 0], dtype="float32"), favorite=True)
+            assert hits == []
+
+            hits = store.search_notes(np.asarray([1, 0, 0, 0], dtype="float32"), collection_ids=[])
+            assert hits == []
+        finally:
+            store.close()
+
+
+class TestResultDocumentId:
+    def test_search_result_carries_document_id(self, tmp_path):
+        from docfinder.index.search import Searcher
+        from docfinder.index.storage import SQLiteVectorStore
+        from docfinder.models import ChunkRecord, DocumentMetadata
+
+        store = SQLiteVectorStore(tmp_path / "ids.db", dimension=4)
+        try:
+            doc = DocumentMetadata(
+                path=Path("/tmp/ids.pdf"), title="Ids", sha256="s", mtime=1.0, size=1
+            )
+            chunks = [
+                ChunkRecord(
+                    document_path=doc.path, index=0, text="testo", metadata={"title": "Ids"}
+                )
+            ]
+            doc_id, _ = store.init_document(doc)
+            store.insert_chunks(doc_id, chunks, np.asarray([[1, 0, 0, 0]], dtype="float32"))
+
+            embedder = MagicMock()
+            embedder.embed_query.return_value = np.asarray([1.0, 0, 0, 0])
+            results = Searcher(embedder, store).search("testo")
+            assert results[0].document_id == doc_id
+        finally:
+            store.close()

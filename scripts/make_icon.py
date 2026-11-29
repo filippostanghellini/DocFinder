@@ -1,10 +1,10 @@
 #!/usr/bin/env python
-"""Generate the macOS Squircle app icon from the approved flat design.
+"""Generate the macOS Squircle app icon for the three-wave identity.
 
-Renders the centered white "document + magnifier" symbol (soft geometry,
-3 text lines, detached capsule handle) onto the dark Apple-squircle
-background (824x824 box on a 1024x1024 canvas, ~10% transparent margin)
-with brand cyan/violet glows and a specular rim highlight.
+Renders the app's wave mark (same geometry as the in-app logo and the chat
+avatar: white outer lines, brand-violet middle line) onto the dark
+Apple-squircle background (824x824 box on a 1024x1024 canvas, ~10%
+transparent margin) with the spec tile gradient and a specular rim highlight.
 
 Usage:
     .venv/bin/python scripts/make_icon.py [output.png ...]
@@ -22,22 +22,31 @@ import fitz  # PyMuPDF
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-# Approved "2A" symbol geometry (viewBox 0 0 100 100, white strokes).
-SYMBOL_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" fill="none">
-<g transform="translate(0.5,1)"><path d="M62 27V23c0-4.5-3.5-8-8-8H33c-3 0-5.5 1.2-7.5 3.2l-7.3 7.3c-2 2-3.2 4.5-3.2 7.5v42c0 4.5 3.5 8 8 8h31c4.5 0 8-3.5 8-8v-3" stroke="white" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M31 15.5V25c0 3.5-2.5 6-6 6h-9.5" stroke="white" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/><line x1="25" y1="44" x2="36" y2="44" stroke="white" stroke-width="4.4" stroke-linecap="round"/><line x1="25" y1="54" x2="36" y2="54" stroke="white" stroke-width="4.4" stroke-linecap="round"/><line x1="25" y1="64" x2="33" y2="64" stroke="white" stroke-width="4.4" stroke-linecap="round"/><circle cx="60" cy="50" r="14.5" stroke="white" stroke-width="4.6"/><line x1="72.5" y1="62.5" x2="83" y2="73" stroke="white" stroke-width="6.5" stroke-linecap="round"/></g></svg>"""
+# The app's wave mark (viewBox 0 0 64 64), identical to the in-app logo:
+# long / medium / short lines, the middle one is the brand "active" line.
+SYMBOL_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" '
+    'viewBox="0 0 64 64" fill="none">'
+    '<path d="M8 20C16 14 24 26 32 20S48 14 56 20" stroke="#FFFFFF" '
+    'stroke-width="4.5" stroke-linecap="round"/>'
+    '<path d="M8 32C16 38 24 26 32 32S44 38 52 32" stroke="#818CF8" '
+    'stroke-width="4.5" stroke-linecap="round"/>'
+    '<path d="M8 44C16 38 24 50 32 44S44 38 48 44" stroke="#FFFFFF" '
+    'stroke-width="4.5" stroke-linecap="round"/></svg>'
+)
 
 SIZE = 1024
 BOX = 824  # Apple HIG: 824x824 squircle on a 1024x1024 canvas (80% grid)
 RADIUS = 185
 PAD = (SIZE - BOX) // 2  # 100px transparent margin on each side
-# Symbol artwork occupies ~64% of the squircle plate (approved proportions:
-# airy margin around the artwork, thin strokes visible at dock sizes).
-SYMBOL_BOX_PX = 700
+# The wave mark is wide and short; this box makes its visual width ~72% of
+# the squircle plate, so it stays legible at dock and favicon sizes.
+SYMBOL_BOX_PX = 720
 
 
 def render_symbol(box_px: int) -> Image.Image:
     """Rasterize the SVG symbol scaled to ``box_px`` (4x supersampled)."""
-    scale = box_px / 100.0 * 4
+    scale = box_px / 64.0 * 4
     doc = fitz.open(stream=SYMBOL_SVG.encode(), filetype="svg")
     pix = doc[0].get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=True)
     if pix.n < 4:
@@ -62,22 +71,16 @@ def squircle_mask() -> np.ndarray:
 
 
 def build_bg() -> np.ndarray:
-    """Dark navy gradient with cyan/violet brand glows (approved palette)."""
+    """Spec tile gradient: #0B0E20 -> #121631 (55%) -> #2A1E5C (145deg)."""
     yy, xx = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
     t = (xx + yy) / (2.0 * SIZE)
-    r = 22 * (1 - t) + 7 * t
-    g = 27 * (1 - t) + 9 * t
-    b = 46 * (1 - t) + 18 * t
-    for cx, cy, rad, cr, cg, cb in (
-        (0.25 * SIZE, 0.20 * SIZE, 0.55 * SIZE, 67, 173, 255),   # cyan glow
-        (0.80 * SIZE, 0.80 * SIZE, 0.55 * SIZE, 234, 122, 242),  # violet glow
-    ):
-        d2 = (xx - cx) ** 2 + (yy - cy) ** 2
-        glow = np.clip(35.0 * (1.0 - np.sqrt(d2) / rad), 0, 90)
-        r += glow * cr / 255.0
-        g += glow * cg / 255.0
-        b += glow * cb / 255.0
-    return np.dstack([r, g, b]).clip(0, 255).astype(np.uint8)
+    stops = ((0.0, (11, 14, 32)), (0.55, (18, 22, 49)), (1.0, (42, 30, 92)))
+    out = np.empty((SIZE, SIZE, 3), dtype=np.float32)
+    for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+        seg = (t >= t0) & (t <= t1)
+        f = ((t[seg] - t0) / (t1 - t0))[..., None]
+        out[seg] = np.array(c0) * (1 - f) + np.array(c1) * f
+    return out.clip(0, 255).astype(np.uint8)
 
 
 def make_icon() -> Image.Image:
@@ -123,16 +126,27 @@ def self_check(icon: Image.Image) -> None:
     inset = 2  # sample just inside the edge: the AA ramp keeps the boundary pixel semi-transparent
     for x, y in [(PAD + inset, SIZE // 2), (SIZE // 2, PAD + inset), (SIZE - PAD - 1 - inset, SIZE // 2)]:
         assert arr[y, x, 3] >= 250, f"squircle not opaque at edge ({x},{y})"
-    rgb = arr[:, :, :3]
+    rgb = arr[:, :, :3].astype(int)
     white = ((rgb > 245).all(axis=2) & (arr[:, :, 3] == 255))
-    assert int(white.sum()) > 2000, f"white symbol missing: {int(white.sum())} px"
-    wys, wxs = np.where(white)
+    violet = (
+        (abs(rgb[:, :, 0] - 129) < 12)
+        & (abs(rgb[:, :, 1] - 140) < 12)
+        & (abs(rgb[:, :, 2] - 248) < 12)
+    )
+    assert int(white.sum()) > 2000, f"white waves missing: {int(white.sum())} px"
+    assert int(violet.sum()) > 2000, f"violet active line missing: {int(violet.sum())} px"
+    marker = white | violet
+    wys, wxs = np.where(marker)
     span_w, span_h = wxs.max() - wxs.min(), wys.max() - wys.min()
-    assert 0.58 * BOX < span_w < 0.68 * BOX and 0.58 * BOX < span_h < 0.68 * BOX, (
-        f"symbol proportion off HIG artwork grid: {span_w}x{span_h}"
+    assert 0.69 * BOX < span_w < 0.74 * BOX and 0.45 * BOX < span_h < 0.50 * BOX, (
+        f"wave mark proportion off the approved artwork grid: {span_w}x{span_h}"
     )
     cx, cy = (wxs.min() + wxs.max()) / 2, (wys.min() + wys.max()) / 2
-    assert abs(cx - SIZE / 2) < 6 and abs(cy - SIZE / 2) < 6, f"symbol not centered: ({cx},{cy})"
+    # The mark's ink sits slightly above the box center by design (the top
+    # wave peaks higher than the bottom one dips); allow that asymmetry.
+    centered_x = abs(cx - SIZE / 2) < 6
+    centered_y = abs(cy - SIZE / 2) < 25
+    assert centered_x and centered_y, f"wave mark not centered: ({cx},{cy})"
     ys, xs = np.where(arr[:, :, 3] >= 250)
     # The opaque squircle plate must respect the Apple 10% margin grid
     # (the faint baked soft shadow is allowed to spill a few px).

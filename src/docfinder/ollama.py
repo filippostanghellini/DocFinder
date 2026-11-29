@@ -1,4 +1,4 @@
-"""Ollama HTTP client and swappable embedding/LLM backends."""
+"""Local server clients: Ollama embeddings and OpenAI-compatible chat."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import numpy as np
 
 
 class OllamaError(Exception):
-    """Raised when an Ollama server cannot be reached or returns an error."""
+    """Raised when a local server cannot be reached or returns an error."""
 
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
@@ -28,16 +28,17 @@ def is_local_url(url: str) -> bool:
     return host.lower() in _LOCAL_HOSTS
 
 
-def _request(
-    base_url: str, path: str, payload: dict | None = None, *, api_key: str = "", timeout: int = 60
-) -> dict:
+def openai_base_url(base_url: str) -> str:
+    """Return the OpenAI-compatible root, accepting URLs with or without /v1."""
+    base = base_url.rstrip("/")
+    return base if base.endswith("/v1") else base + "/v1"
+
+
+def _request(base_url: str, path: str, payload: dict | None = None, *, timeout: int = 60) -> dict:
     req = urllib.request.Request(
         base_url.rstrip("/") + path,
         data=json.dumps(payload).encode() if payload is not None else None,
-        headers={
-            "Content-Type": "application/json",
-            **({"Authorization": f"Bearer {api_key}"} if api_key else {}),
-        },
+        headers={"Content-Type": "application/json"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -47,17 +48,51 @@ def _request(
             detail = json.loads(exc.read().decode()).get("error", str(exc))
         except Exception:
             detail = str(exc)
-        raise OllamaError(f"Ollama HTTP {exc.code}: {detail}") from exc
+        raise OllamaError(f"Server HTTP {exc.code}: {detail}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise OllamaError(f"Ollama server unreachable at {base_url}: {exc}") from exc
+        raise OllamaError(f"Server unreachable at {base_url}: {exc}") from exc
     except json.JSONDecodeError as exc:
-        raise OllamaError(f"Invalid response from Ollama: {exc}") from exc
+        raise OllamaError(f"Invalid response from server: {exc}") from exc
 
 
-def list_ollama_models(base_url: str, *, api_key: str = "", timeout: int = 5) -> list[dict]:
-    """Return models installed on the Ollama server: [{"name", "size_bytes"}]."""
-    data = _request(base_url, "/api/tags", api_key=api_key, timeout=timeout)
-    return [{"name": m["name"], "size_bytes": m.get("size")} for m in data.get("models", [])]
+def _sse_request(base_url: str, path: str, payload: dict, *, timeout: int = 300):
+    """Yield parsed events from an OpenAI-compatible server-sent-events stream."""
+    req = urllib.request.Request(
+        base_url.rstrip("/") + path,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for raw in resp:
+                line = raw.decode(errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                chunk = line[5:].strip()
+                if chunk == "[DONE]":
+                    break
+                try:
+                    yield json.loads(chunk)
+                except json.JSONDecodeError:
+                    continue
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read().decode()).get("error", str(exc))
+        except Exception:
+            detail = str(exc)
+        raise OllamaError(f"Server HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise OllamaError(f"Server unreachable at {base_url}: {exc}") from exc
+
+
+def list_server_models(base_url: str, *, timeout: int = 5) -> list[dict]:
+    """Return models on an OpenAI-compatible server: [{"name", "size_bytes"}]."""
+    data = _request(openai_base_url(base_url), "/models", timeout=timeout)
+    return [
+        {"name": m["id"], "size_bytes": None}
+        for m in data.get("data", [])
+        if isinstance(m, dict) and m.get("id")
+    ]
 
 
 def _l2_normalize(vectors: np.ndarray) -> np.ndarray:
@@ -68,12 +103,11 @@ def _l2_normalize(vectors: np.ndarray) -> np.ndarray:
 class OllamaEmbedder:
     """Drop-in for EmbeddingModel backed by an Ollama server (duck-typed)."""
 
-    def __init__(self, base_url: str, model_name: str, *, api_key: str = "", timeout: int = 120):
+    def __init__(self, base_url: str, model_name: str, *, timeout: int = 120):
         self.base_url = base_url
         self.model_name = model_name
         self.backend = "ollama"
         self.config = SimpleNamespace(model_name=model_name, backend="ollama", device=None)
-        self._api_key = api_key
         self._timeout = timeout
         self._dimension: int | None = None
 
@@ -89,7 +123,6 @@ class OllamaEmbedder:
             self.base_url,
             "/api/embed",
             {"model": self.model_name, "input": list(texts)},
-            api_key=self._api_key,
             timeout=self._timeout,
         )
         vectors = data.get("embeddings")
@@ -104,15 +137,15 @@ class OllamaEmbedder:
         return self.ollama_embed([text])[0]
 
 
-class OllamaLLM:
-    """Drop-in for LocalLLM backed by POST /api/chat (duck-typed)."""
+class OpenAICompatLLM:
+    """Drop-in for LocalLLM backed by an OpenAI-compatible chat endpoint."""
 
-    n_ctx = 8192  # ponytail: constant context budget; use /api/show if precision ever matters
+    n_ctx = 8192  # ponytail: constant context budget; query the server if precision ever matters
 
-    def __init__(self, base_url: str, model_name: str, *, api_key: str = "", timeout: int = 300):
+    def __init__(self, base_url: str, model_name: str, *, timeout: int = 300):
         self.base_url = base_url
+        self._api_base = openai_base_url(base_url)
         self.model_name = model_name
-        self._api_key = api_key
         self._timeout = timeout
 
     def chat(
@@ -123,15 +156,46 @@ class OllamaLLM:
         temperature: float = 0.2,
     ) -> str:
         data = _request(
-            self.base_url,
-            "/api/chat",
+            self._api_base,
+            "/chat/completions",
             {
                 "model": self.model_name,
                 "messages": messages,
                 "stream": False,
-                "options": {"temperature": temperature, "num_predict": max_tokens},
+                "temperature": temperature,
+                "max_tokens": max_tokens,
             },
-            api_key=self._api_key,
             timeout=self._timeout,
         )
-        return (data.get("message") or {}).get("content", "").strip()
+        choices = data.get("choices") or [{}]
+        return str(((choices[0].get("message") or {}).get("content") or "")).strip()
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        max_tokens: int = 1024,
+        temperature: float = 0.2,
+        on_token=None,
+    ) -> str:
+        """Stream chat completions: ``on_token`` per delta, returns full text."""
+        parts: list[str] = []
+        for chunk in _sse_request(
+            self._api_base,
+            "/chat/completions",
+            {
+                "model": self.model_name,
+                "messages": messages,
+                "stream": True,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            },
+            timeout=self._timeout,
+        ):
+            choices = chunk.get("choices") or [{}]
+            token = (choices[0].get("delta") or {}).get("content")
+            if token:
+                parts.append(token)
+                if on_token:
+                    on_token(token)
+        return "".join(parts).strip()
