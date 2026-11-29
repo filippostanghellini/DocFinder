@@ -3,6 +3,9 @@
 #
 # Prerequisites:
 #   - pip install '.[dev,gui]'
+#   - system PyGObject/GTK/WebKit exposed to the build Python
+#     (python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1 on Debian/Ubuntu;
+#     see the PyInstaller step in .github/workflows/build-desktop.yml)
 #   - wget https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 #   - chmod +x appimagetool-x86_64.AppImage
 #

@@ -173,9 +173,10 @@ if sys.platform.startswith("linux"):
         import gi  # noqa: F401
     except ImportError as exc:
         raise SystemExit(
-            "PyGObject is required to build the Linux desktop app. Install python3-gi "
-            "and make it visible to this Python "
-            "(e.g. PYTHONPATH=/usr/lib/python3/dist-packages)."
+            "PyGObject is required to build the Linux desktop app. Install it for the "
+            "build Python (python3-gi on Debian/Ubuntu, python-gobject on Arch) and "
+            "make it importable without shadowing pip packages "
+            "(see .github/workflows/build-desktop.yml)."
         ) from exc
     hiddenimports += collect_submodules("gi")
     gi_datas, gi_binaries, gi_hiddenimports = collect_all("gi")

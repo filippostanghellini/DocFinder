@@ -379,10 +379,11 @@ jobs:
           chmod +x appimagetool-x86_64.AppImage
 
       - name: Build with PyInstaller
-        env:
-          # apt's python3-gi lives here; setup-python's interpreter does not see it.
-          PYTHONPATH: /usr/lib/python3/dist-packages
         run: |
+          # Append apt's dist-packages: prepending it (PYTHONPATH) shadows pip
+          # packages such as typing_extensions and breaks `import torch`.
+          SITE_PACKAGES="$(python -c 'import site; print(site.getsitepackages()[0])')"
+          echo /usr/lib/python3/dist-packages > "$SITE_PACKAGES/system-gi.pth"
           pyinstaller DocFinder.spec --clean --noconfirm
 
       - name: Create AppImage
@@ -557,7 +558,7 @@ jobs:
 
   release:
     name: Upload Release Assets
-    needs: [build-macos, build-windows, build-linux]
+    needs: [build-macos, build-windows, build-linux, test-linux-arch]
     runs-on: ubuntu-latest
     if: github.event_name == 'release'
     steps:

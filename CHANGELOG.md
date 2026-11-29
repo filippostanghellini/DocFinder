@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [3.0.1] - 2026-11-29
 
 ### Fixed
-- **Linux AppImage could not open a window** - the bundle shipped without PyGObject/GTK, so `pywebview` raised `WebViewException` and the app exited before drawing the window on every distribution. The Linux build now exposes the system `python3-gi` to PyInstaller, fails if the Gtk typelibs are not collected, and CI launches the AppImage under Xvfb to prove the window opens.
+- **Linux AppImage could not open a window** - the bundle shipped without PyGObject/GTK, so `pywebview` raised `WebViewException` and the app exited before drawing the window on every distribution. The Linux build now exposes the system `python3-gi` to PyInstaller, fails if the Gtk typelibs are not collected, and CI launches the AppImage under Xvfb to prove the app reaches GUI startup.
 - **Startup on Arch/EndeavourOS** - the AppImage now embeds the static type-2 runtime, which mounts through `fusermount3` and no longer requires `libfuse2`. WebKitGTK 4.1 remains a system dependency and is documented in the install guide.
 
 ## [3.0.0] - 2026-11-29
