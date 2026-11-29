@@ -11,6 +11,7 @@ The output will be in the dist/ directory.
 """
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ SPEC_ROOT = Path(SPECPATH)
 
 # Collect all necessary data files
 datas = []
+binaries = []
 
 # Include HTML templates
 datas += [(str(SPEC_ROOT / "src" / "docfinder" / "web" / "templates"), "docfinder/web/templates")]
@@ -165,15 +167,101 @@ hiddenimports += collect_submodules("starlette")
 hiddenimports += collect_submodules("torch")
 hiddenimports += collect_submodules("torchvision")
 
-# Linux: collect GTK/gi for pywebview
+# Linux: bundle PyGObject, GTK and WebKitGTK so the AppImage does not depend on
+# the host's GLib/GTK/Gio ABI. PyGObject 3.58 handles the Gtk 3.24/WebKitGTK 4.1
+# stack built on Ubuntu 24.04.
 if sys.platform.startswith("linux"):
     try:
-        hiddenimports += collect_submodules("gi")
-        gi_datas, gi_binaries, gi_hiddenimports = collect_all("gi")
-        datas += gi_datas
-        hiddenimports += gi_hiddenimports
-    except Exception:
-        pass  # gi may not be available on all systems
+        import gi  # noqa: F401
+    except ImportError as exc:
+        raise SystemExit(
+            "PyGObject is required to build the Linux desktop app. Install it for "
+            "the build Python with 'pip install pygobject>=3.58' "
+            "(see .github/workflows/build-desktop.yml)."
+        ) from exc
+
+    from importlib.metadata import PackageNotFoundError, version as _package_version
+
+    try:
+        _pygobject_version = tuple(
+            int(part) for part in _package_version("pygobject").split(".")[:2]
+        )
+    except PackageNotFoundError as exc:
+        raise SystemExit(
+            "PyGObject must be installed with pip: 'pip install pygobject>=3.58'."
+        ) from exc
+    if _pygobject_version < (3, 58):
+        raise SystemExit(
+            "PyGObject >= 3.58 is required for the bundled GTK/WebKitGTK stack. "
+            "Install it with 'pip install pygobject>=3.58'."
+        )
+
+    hiddenimports += collect_submodules("gi")
+    gi_datas, gi_binaries, gi_hiddenimports = collect_all("gi")
+    datas += gi_datas
+    binaries += gi_binaries
+    hiddenimports += gi_hiddenimports
+
+    # Bundle WebKitGTK and its helper processes. The compiled-in helper path is
+    # rewritten after the build by scripts/relocate-webkit.py.
+    _webkit_libdir = subprocess.check_output(
+        ["pkg-config", "--variable=libdir", "webkit2gtk-4.1"], text=True
+    ).strip()
+    _webkit_helperdir = f"{_webkit_libdir}/webkit2gtk-4.1"
+    _webkit_helpers = ["WebKitWebProcess", "WebKitNetworkProcess"]
+    if os.path.exists(f"{_webkit_helperdir}/WebKitGPUProcess"):
+        _webkit_helpers.append("WebKitGPUProcess")
+    binaries += [
+        (f"{_webkit_libdir}/libwebkit2gtk-4.1.so.0", "."),
+        (f"{_webkit_libdir}/libjavascriptcoregtk-4.1.so.0", "."),
+        *[
+            (f"{_webkit_helperdir}/{helper}", "webkit2gtk-4.1")
+            for helper in _webkit_helpers
+        ],
+        (
+            f"{_webkit_helperdir}/injected-bundle/libwebkit2gtkinjectedbundle.so",
+            "webkit2gtk-4.1/injected-bundle",
+        ),
+    ]
+    for _typelib in ("WebKit2-4.1", "Soup-3.0", "JavaScriptCore-4.1"):
+        datas += [(f"{_webkit_libdir}/girepository-1.0/{_typelib}.typelib", "gi_typelibs")]
+    # WebKitGTK links the Wayland protocol libraries; bundle them (the GBM/DRM
+    # driver libraries stay on the host, see the graphics filter below).
+    for _lib in ("libwayland-client.so.0", "libwayland-server.so.0", "libwayland-egl.so.1"):
+        _lib_path = f"{_webkit_libdir}/{_lib}"
+        if os.path.exists(_lib_path):
+            binaries += [(_lib_path, ".")]
+    # The gi hooks should collect these, but make the GTK stack explicit so the
+    # AppImage never relies on the host having the GTK typelibs.
+    _gtk_typelibs = (
+        "Gtk-3.0",
+        "Gdk-3.0",
+        "GdkX11-3.0",
+        "GdkPixbuf-2.0",
+        "GdkPixdata-2.0",
+        "Atk-1.0",
+        "Pango-1.0",
+        "PangoCairo-1.0",
+        "PangoFT2-1.0",
+        "PangoFc-1.0",
+        "PangoOT-1.0",
+        "PangoXft-1.0",
+        "cairo-1.0",
+        "Gio-2.0",
+        "GioUnix-2.0",
+        "GLib-2.0",
+        "GLibUnix-2.0",
+        "GObject-2.0",
+        "GModule-2.0",
+        "xlib-2.0",
+        "freetype2-2.0",
+        "fontconfig-2.0",
+        "HarfBuzz-0.0",
+    )
+    for _typelib in _gtk_typelibs:
+        _typelib_path = f"{_webkit_libdir}/girepository-1.0/{_typelib}.typelib"
+        if os.path.exists(_typelib_path):
+            datas += [(_typelib_path, "gi_typelibs")]
 
 # Platform-specific configurations
 if sys.platform == "darwin":
@@ -191,7 +279,7 @@ else:
 a = Analysis(
     [str(SPEC_ROOT / "src" / "docfinder" / "gui.py")],
     pathex=[str(SPEC_ROOT / "src")],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -232,6 +320,24 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# Graphics drivers must come from the host (mesa/NVIDIA/ROCm): never bundle
+# libGL/libEGL/drm/vulkan. The GTK/WebKit stack itself is bundled instead.
+if sys.platform.startswith("linux"):
+    _host_graphics_libs = (
+        "libGL.so",
+        "libGLX.so",
+        "libEGL.so",
+        "libGLESv2.so",
+        "libdrm.so",
+        "libgbm.so",
+        "libvulkan.so",
+    )
+    a.binaries = [
+        entry
+        for entry in a.binaries
+        if not os.path.basename(entry[0]).startswith(_host_graphics_libs)
+    ]
 
 pyz = PYZ(a.pure)
 

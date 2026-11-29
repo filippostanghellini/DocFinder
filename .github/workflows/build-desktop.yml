@@ -173,7 +173,12 @@ jobs:
 
       - name: Install NSIS
         run: |
-          choco install nsis -y
+          for ($i = 1; $i -le 3; $i++) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Start-Sleep -Seconds 10
+          }
+          exit 1
 
       - name: Convert Logo to ico
         shell: pwsh
@@ -351,22 +356,28 @@ jobs:
             libgtk-3-dev \
             libwebkit2gtk-4.1-dev \
             libgirepository-1.0-dev \
+            libgirepository-2.0-dev \
             python3-gi \
             python3-gi-cairo \
             gir1.2-gtk-3.0 \
             gir1.2-webkit2-4.1 \
             gobject-introspection \
             libcairo2-dev \
+            python3-dev \
+            meson \
+            ninja-build \
             pkg-config \
             fuse3 \
             libfuse3-3 \
-            xvfb
+            xvfb \
+            xauth
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          # Use system-provided PyGObject (no pip build needed)
           pip install '.[dev,gui]'
+          # PyGObject 3.58 uses girepository-2.0 and supports the host Gio/GTK.
+          pip install 'pygobject==3.58.1'
           # Reinstall matched CPU-only torch + torchvision last so CUDA wheels
           # pulled from PyPI cannot shadow them or bloat the AppImage.
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --force-reinstall --no-deps
@@ -374,12 +385,20 @@ jobs:
 
       - name: Download appimagetool
         run: |
-          wget -q https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x appimagetool-x86_64.AppImage
 
       - name: Build with PyInstaller
         run: |
           pyinstaller DocFinder.spec --clean --noconfirm
+
+      - name: Relocate WebKit helper path
+        run: |
+          WEBKIT_HELPER_DIR="$(pkg-config --variable=libdir webkit2gtk-4.1)/webkit2gtk-4.1"
+          python scripts/relocate-webkit.py \
+            dist/DocFinder/_internal/libwebkit2gtk-4.1.so.0 \
+            "$WEBKIT_HELPER_DIR" \
+            /tmp/.docfinder-wk
 
       - name: Create AppImage
         run: |
@@ -402,7 +421,21 @@ jobs:
           SELF=$(readlink -f "$0")
           HERE=${SELF%/*}
           export PATH="${HERE}/usr/bin:${PATH}"
-          export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+          export LD_LIBRARY_PATH="${HERE}/usr/bin/_internal:${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+          WK_LINK=/tmp/.docfinder-wk
+          WK_TARGET="${HERE}/usr/bin/_internal/webkit2gtk-4.1"
+          if [ -e "$WK_LINK" ] && [ ! -L "$WK_LINK" ]; then
+            echo "DocFinder: $WK_LINK exists and is not a symlink" >&2
+            exit 1
+          fi
+          if [ -L "$WK_LINK" ] && [ "$(stat -c %u "$WK_LINK" 2>/dev/null || echo unknown)" != "$(id -u)" ]; then
+            echo "DocFinder: $WK_LINK is not owned by the current user" >&2
+            exit 1
+          fi
+          ln -sfn "$WK_TARGET" "$WK_LINK"
+          export WEBKIT_INJECTED_BUNDLE_PATH="${WK_TARGET}/injected-bundle"
+          export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1
           exec "${HERE}/usr/bin/DocFinder" "$@"
           APPRUN
           chmod +x dist/DocFinder.AppDir/AppRun
@@ -452,15 +485,108 @@ jobs:
           # Cleanup extracted files
           rm -rf squashfs-root
 
+      - name: Smoke test - Launch AppImage
+        run: |
+          chmod +x dist/DocFinder-Linux-x86_64.AppImage
+          LOG="$HOME/.local/share/docfinder/logs/docfinder.log"
+          rm -f "$LOG"
+
+          # Extract-and-run avoids FUSE in CI. Offline mode skips the model download.
+          setsid env \
+            APPIMAGE_EXTRACT_AND_RUN=1 \
+            HF_HUB_OFFLINE=1 \
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            LIBGL_ALWAYS_SOFTWARE=1 \
+            xvfb-run -a -s "-screen 0 1280x1024x24" \
+            ./dist/DocFinder-Linux-x86_64.AppImage > appimage.out 2>&1 &
+          APP_PID=$!
+
+          for i in $(seq 1 120); do
+            if grep -q "Server ready, launching window" "$LOG" 2>/dev/null; then
+              break
+            fi
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          # Give GTK/WebKit time to either create the window or fail.
+          sleep 10
+
+          STATUS=0
+          if ! grep -q "Server ready, launching window" "$LOG" 2>/dev/null; then
+            echo "ERROR: the server never reached window creation"
+            STATUS=1
+          fi
+          if grep -qE "GTK cannot be loaded|QT cannot be loaded|Fatal error during DocFinder startup" "$LOG" 2>/dev/null; then
+            echo "ERROR: no usable GUI backend in the bundle"
+            STATUS=1
+          fi
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "ERROR: the app exited instead of keeping the window open"
+            STATUS=1
+          fi
+
+          echo "=== App output ==="
+          cat appimage.out || true
+          echo "=== App log ==="
+          cat "$LOG" || true
+
+          kill -TERM -"$APP_PID" 2>/dev/null || true
+          exit $STATUS
+
       - name: Upload Linux AppImage
         uses: actions/upload-artifact@v4
         with:
           name: DocFinder-Linux
           path: dist/DocFinder-Linux-x86_64.AppImage
 
+  test-linux-arch:
+    name: Test Linux App on Arch
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download AppImage
+        uses: actions/download-artifact@v4
+        with:
+          name: DocFinder-Linux
+          path: dist
+
+      - name: Launch on Arch Linux
+        run: |
+          chmod +x dist/DocFinder-Linux-x86_64.AppImage
+          docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest bash -c '
+            set -e
+            pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth fontconfig ttf-dejavu mesa
+            export APPIMAGE_EXTRACT_AND_RUN=1
+            export HF_HUB_OFFLINE=1
+            export WEBKIT_DISABLE_DMABUF_RENDERER=1
+            export LIBGL_ALWAYS_SOFTWARE=1
+            LOG=/root/.local/share/docfinder/logs/docfinder.log
+            rm -f "$LOG"
+            mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+            xvfb-run -a -s "-screen 0 1280x1024x24" /dist/DocFinder-Linux-x86_64.AppImage > /tmp/app.out 2>&1 &
+            APP_PID=$!
+            for i in $(seq 1 120); do
+              grep -q "Server ready, launching window" "$LOG" 2>/dev/null && break
+              kill -0 "$APP_PID" 2>/dev/null || break
+              sleep 1
+            done
+            sleep 10
+            echo "=== App output ==="
+            cat /tmp/app.out || true
+            echo "=== App log ==="
+            cat "$LOG" || true
+            kill -0 "$APP_PID"
+            grep -q "Server ready, launching window" "$LOG"
+            ! grep -qE "GTK cannot be loaded|QT cannot be loaded|Fatal error during DocFinder startup" "$LOG"
+            kill "$APP_PID" 2>/dev/null || true
+          '
+
   release:
     name: Upload Release Assets
-    needs: [build-macos, build-windows, build-linux]
+    needs: [build-macos, build-windows, build-linux, test-linux-arch]
     runs-on: ubuntu-latest
     if: github.event_name == 'release'
     steps:
